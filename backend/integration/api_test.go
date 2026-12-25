@@ -60,6 +60,7 @@ func TestMain(m *testing.M) {
 	server = httptest.NewServer(handler.NewRouter(handler.Deps{
 		Expenses:   service.NewExpenseService(repository.NewExpenseRepo(pool), cats),
 		Categories: service.NewCategoryService(cats),
+		Recurring:  service.NewRecurringService(repository.NewRecurringRepo(pool), cats),
 		Pinger:     pool,
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}))
@@ -73,7 +74,7 @@ func TestMain(m *testing.M) {
 func reset(t *testing.T) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(),
-		`TRUNCATE expenses, subcategories, categories RESTART IDENTITY CASCADE`); err != nil {
+		`TRUNCATE expenses, recurring_expenses, subcategories, categories RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -427,5 +428,291 @@ func TestPaymentMethods(t *testing.T) {
 	r := call(t, "GET", "/api/v1/payment-methods", nil)
 	if r.Status != 200 || !bytes.Contains(r.Raw, []byte("CREDIT_CARD")) {
 		t.Errorf("%d %s", r.Status, r.Raw)
+	}
+}
+
+// ---------- recurring expenses ----------
+
+func newSeries(t *testing.T, f fixture, body map[string]any) resp {
+	t.Helper()
+	m := map[string]any{"startDate": "2026-01-31", "frequency": "MONTHLY", "occurrences": 4,
+		"amount": 250.75, "categoryId": f.food, "subcategoryId": f.dining, "description": "Gym"}
+	for k, v := range body {
+		if v == nil {
+			delete(m, k)
+		} else {
+			m[k] = v
+		}
+	}
+	return call(t, "POST", "/api/v1/recurring-expenses", m)
+}
+
+func dates(r resp) []string {
+	var out []string
+	for _, e := range r.Body["expenses"].([]any) {
+		out = append(out, e.(map[string]any)["date"].(string))
+	}
+	return out
+}
+
+func TestRecurringCreateMonthlyClampsAndLinks(t *testing.T) {
+	f := seed(t)
+	r := newSeries(t, f, nil)
+	if r.Status != 201 {
+		t.Fatalf("%d %s", r.Status, r.Raw)
+	}
+	if got := strings.Join(dates(r), ","); got != "2026-01-31,2026-02-28,2026-03-31,2026-04-30" {
+		t.Errorf("dates: %s", got)
+	}
+	rid := id(r.Body["id"])
+	for _, e := range r.Body["expenses"].([]any) {
+		m := e.(map[string]any)
+		if id(m["recurringExpenseId"]) != rid || m["amount"].(float64) != 250.75 || m["description"] != "Gym" {
+			t.Errorf("entry not linked/copied: %v", m)
+		}
+	}
+	// entries also show up in the normal list with the series id
+	l := call(t, "GET", "/api/v1/expenses", nil)
+	if l.Body["totalItems"].(float64) != 4 {
+		t.Errorf("list: %v", l.Body["totalItems"])
+	}
+	// ordinary expenses have a null series id
+	eid := addExpense(t, f.food, f.dining, "2026-05-01", 1, nil)
+	if g := call(t, "GET", fmt.Sprintf("/api/v1/expenses/%d", eid), nil); g.Body["recurringExpenseId"] != nil {
+		t.Errorf("ordinary expense has series id: %s", g.Raw)
+	}
+}
+
+func TestRecurringWeekly(t *testing.T) {
+	f := seed(t)
+	r := newSeries(t, f, map[string]any{"frequency": "WEEKLY", "startDate": "2026-12-28", "occurrences": 3, "paymentMethod": "UPI"})
+	if r.Status != 201 {
+		t.Fatalf("%d %s", r.Status, r.Raw)
+	}
+	if got := strings.Join(dates(r), ","); got != "2026-12-28,2027-01-04,2027-01-11" {
+		t.Errorf("dates: %s", got)
+	}
+	if r.Body["paymentMethod"] != "UPI" {
+		t.Errorf("payment method: %s", r.Raw)
+	}
+}
+
+func TestRecurringLimits(t *testing.T) {
+	f := seed(t)
+	if r := newSeries(t, f, map[string]any{"occurrences": 52, "frequency": "WEEKLY"}); r.Status != 201 || len(dates(r)) != 52 {
+		t.Fatalf("52 should be allowed: %d %s", r.Status, r.Raw)
+	}
+	for _, n := range []any{53, 100, 1, 0, -1, nil} {
+		r := newSeries(t, f, map[string]any{"occurrences": n})
+		if r.Status != 400 {
+			t.Errorf("occurrences=%v: status %d", n, r.Status)
+			continue
+		}
+		if _, ok := r.Body["error"].(map[string]any)["fields"].(map[string]any)["occurrences"]; !ok {
+			t.Errorf("occurrences=%v: no field error: %s", n, r.Raw)
+		}
+	}
+	// nothing extra was stored by the rejected requests (only the 52 above)
+	if l := call(t, "GET", "/api/v1/expenses?pageSize=1", nil); l.Body["totalItems"].(float64) != 52 {
+		t.Errorf("rejected requests leaked rows: %v", l.Body["totalItems"])
+	}
+}
+
+func TestRecurringValidation(t *testing.T) {
+	f := seed(t)
+	tests := []struct {
+		name  string
+		mod   map[string]any
+		field string
+	}{
+		{"bad frequency", map[string]any{"frequency": "DAILY"}, "frequency"},
+		{"missing frequency", map[string]any{"frequency": nil}, "frequency"},
+		{"missing start date", map[string]any{"startDate": nil}, "startDate"},
+		{"bad start date", map[string]any{"startDate": "31/01/2026"}, "startDate"},
+		{"missing amount", map[string]any{"amount": nil}, "amount"},
+		{"zero amount", map[string]any{"amount": 0}, "amount"},
+		{"mismatched subcategory", map[string]any{"subcategoryId": f.fuel}, "subcategoryId"},
+		{"bad payment method", map[string]any{"paymentMethod": "X"}, "paymentMethod"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSeries(t, f, tc.mod)
+			if r.Status != 400 {
+				t.Fatalf("status %d: %s", r.Status, r.Raw)
+			}
+			if _, ok := r.Body["error"].(map[string]any)["fields"].(map[string]any)[tc.field]; !ok {
+				t.Errorf("want field %q: %s", tc.field, r.Raw)
+			}
+		})
+	}
+}
+
+func TestRecurringGet(t *testing.T) {
+	f := seed(t)
+	rid := id(newSeries(t, f, nil).Body["id"])
+	r := call(t, "GET", fmt.Sprintf("/api/v1/recurring-expenses/%d", rid), nil)
+	if r.Status != 200 || r.Body["frequency"] != "MONTHLY" || r.Body["occurrences"].(float64) != 4 || len(dates(r)) != 4 {
+		t.Errorf("%d %s", r.Status, r.Raw)
+	}
+	if r = call(t, "GET", "/api/v1/recurring-expenses/99999", nil); r.Status != 404 {
+		t.Errorf("missing: %d", r.Status)
+	}
+}
+
+func TestRecurringIndividualEditAndDelete(t *testing.T) {
+	f := seed(t)
+	s := newSeries(t, f, nil)
+	rid := id(s.Body["id"])
+	entries := s.Body["expenses"].([]any)
+	first := id(entries[0].(map[string]any)["id"])
+	second := id(entries[1].(map[string]any)["id"])
+
+	// edit one entry like a normal expense; it stays in the series
+	r := call(t, "PUT", fmt.Sprintf("/api/v1/expenses/%d", first), map[string]any{
+		"date": "2026-02-01", "amount": 999, "categoryId": f.food, "subcategoryId": f.groceries, "description": "edited"})
+	if r.Status != 200 || r.Body["amount"].(float64) != 999 || id(r.Body["recurringExpenseId"]) != rid {
+		t.Fatalf("edit: %d %s", r.Status, r.Raw)
+	}
+	// delete one entry; series and the rest remain
+	if r = call(t, "DELETE", fmt.Sprintf("/api/v1/expenses/%d", second), nil); r.Status != 204 {
+		t.Fatalf("delete one: %d", r.Status)
+	}
+	r = call(t, "GET", fmt.Sprintf("/api/v1/recurring-expenses/%d", rid), nil)
+	if r.Status != 200 || len(dates(r)) != 3 {
+		t.Errorf("series after single delete: %d %s", r.Status, r.Raw)
+	}
+	// unchanged entries kept original values
+	for _, e := range r.Body["expenses"].([]any)[1:] {
+		if e.(map[string]any)["amount"].(float64) != 250.75 {
+			t.Errorf("other entries changed: %v", e)
+		}
+	}
+}
+
+func TestRecurringBulkUpdate(t *testing.T) {
+	f := seed(t)
+	s := newSeries(t, f, map[string]any{"paymentMethod": "UPI"})
+	rid := id(s.Body["id"])
+	// individually edit one entry first: bulk edit overwrites shared fields on every entry
+	first := id(s.Body["expenses"].([]any)[0].(map[string]any)["id"])
+	call(t, "PUT", fmt.Sprintf("/api/v1/expenses/%d", first), map[string]any{
+		"date": "2026-01-31", "amount": 1, "categoryId": f.food, "subcategoryId": f.dining})
+
+	r := call(t, "PUT", fmt.Sprintf("/api/v1/recurring-expenses/%d", rid), map[string]any{
+		"amount": 300, "categoryId": f.transport, "subcategoryId": f.fuel, "description": "Bulk", "paymentMethod": nil})
+	if r.Status != 200 {
+		t.Fatalf("%d %s", r.Status, r.Raw)
+	}
+	if r.Body["amount"].(float64) != 300 || r.Body["paymentMethod"] != nil || r.Body["category"].(map[string]any)["name"] != "Transport" {
+		t.Errorf("template not updated: %s", r.Raw)
+	}
+	if got := strings.Join(dates(r), ","); got != "2026-01-31,2026-02-28,2026-03-31,2026-04-30" {
+		t.Errorf("dates must not change: %s", got)
+	}
+	for _, e := range r.Body["expenses"].([]any) {
+		m := e.(map[string]any)
+		if m["amount"].(float64) != 300 || m["description"] != "Bulk" || m["paymentMethod"] != nil ||
+			m["subcategory"].(map[string]any)["name"] != "Fuel" || id(m["recurringExpenseId"]) != rid {
+			t.Errorf("entry not bulk-updated: %v", m)
+		}
+	}
+	// validation + missing
+	if r = call(t, "PUT", fmt.Sprintf("/api/v1/recurring-expenses/%d", rid), map[string]any{
+		"amount": 5, "categoryId": f.food, "subcategoryId": f.fuel}); r.Status != 400 {
+		t.Errorf("mismatched subcategory: %d", r.Status)
+	}
+	if r = call(t, "PUT", fmt.Sprintf("/api/v1/recurring-expenses/%d", rid), map[string]any{"categoryId": f.food, "subcategoryId": f.dining}); r.Status != 400 {
+		t.Errorf("missing amount: %d", r.Status)
+	}
+	if r = call(t, "PUT", "/api/v1/recurring-expenses/99999", map[string]any{
+		"amount": 5, "categoryId": f.food, "subcategoryId": f.dining}); r.Status != 404 {
+		t.Errorf("missing series: %d", r.Status)
+	}
+}
+
+func TestRecurringDeleteRemovesAllEntries(t *testing.T) {
+	f := seed(t)
+	keep := addExpense(t, f.food, f.dining, "2026-01-01", 10, nil)
+	rid := id(newSeries(t, f, nil).Body["id"])
+	if l := call(t, "GET", "/api/v1/expenses", nil); l.Body["totalItems"].(float64) != 5 {
+		t.Fatalf("setup: %v", l.Body["totalItems"])
+	}
+	if r := call(t, "DELETE", fmt.Sprintf("/api/v1/recurring-expenses/%d", rid), nil); r.Status != 204 {
+		t.Fatalf("delete: %d", r.Status)
+	}
+	l := call(t, "GET", "/api/v1/expenses", nil)
+	if l.Body["totalItems"].(float64) != 1 || id(l.Body["items"].([]any)[0].(map[string]any)["id"]) != keep {
+		t.Errorf("only the ordinary expense should remain: %s", l.Raw)
+	}
+	if r := call(t, "GET", fmt.Sprintf("/api/v1/recurring-expenses/%d", rid), nil); r.Status != 404 {
+		t.Errorf("series still present: %d", r.Status)
+	}
+	if r := call(t, "DELETE", fmt.Sprintf("/api/v1/recurring-expenses/%d", rid), nil); r.Status != 404 {
+		t.Errorf("double delete: %d", r.Status)
+	}
+}
+
+func TestRecurringBlocksCategoryDeletion(t *testing.T) {
+	f := seed(t)
+	rid := id(newSeries(t, f, nil).Body["id"])
+	call(t, "DELETE", fmt.Sprintf("/api/v1/recurring-expenses/%d", rid), nil)
+	// after the series is gone the subcategory is free again
+	if r := call(t, "DELETE", fmt.Sprintf("/api/v1/subcategories/%d", f.dining), nil); r.Status != 204 {
+		t.Errorf("delete after series removed: %d", r.Status)
+	}
+}
+
+// ---------- categories page APIs ----------
+
+func TestGetCategoryByID(t *testing.T) {
+	f := seed(t)
+	r := call(t, "GET", fmt.Sprintf("/api/v1/categories/%d", f.food), nil)
+	if r.Status != 200 || r.Body["name"] != "Food" || len(r.Body["subcategories"].([]any)) != 2 {
+		t.Errorf("%d %s", r.Status, r.Raw)
+	}
+	if r = call(t, "GET", "/api/v1/categories/99999", nil); r.Status != 404 {
+		t.Errorf("missing: %d", r.Status)
+	}
+	if r = call(t, "GET", "/api/v1/categories/abc", nil); r.Status != 400 {
+		t.Errorf("bad id: %d", r.Status)
+	}
+}
+
+func TestCategoryColorAndFullLifecycle(t *testing.T) {
+	reset(t)
+	r := call(t, "POST", "/api/v1/categories", map[string]any{"name": "Pets", "color": "#112233"})
+	if r.Status != 201 || r.Body["color"] != "#112233" {
+		t.Fatalf("%d %s", r.Status, r.Raw)
+	}
+	cid := id(r.Body["id"])
+	// default colour when omitted
+	if r = call(t, "POST", "/api/v1/categories", map[string]any{"name": "NoColour"}); r.Body["color"] != "#6366f1" {
+		t.Errorf("default colour: %s", r.Raw)
+	}
+	// subcategory lifecycle
+	r = call(t, "POST", fmt.Sprintf("/api/v1/categories/%d/subcategories", cid), map[string]any{"name": "  Vet  "})
+	if r.Status != 201 || r.Body["name"] != "Vet" {
+		t.Fatalf("name should be trimmed: %d %s", r.Status, r.Raw)
+	}
+	sid := id(r.Body["id"])
+	if r = call(t, "PUT", fmt.Sprintf("/api/v1/subcategories/%d", sid), map[string]any{"name": ""}); r.Status != 400 {
+		t.Errorf("blank sub name: %d", r.Status)
+	}
+	if r = call(t, "DELETE", fmt.Sprintf("/api/v1/categories/%d", cid), nil); r.Status != 409 {
+		t.Errorf("category with subcategories must conflict: %d", r.Status)
+	}
+	if r = call(t, "DELETE", fmt.Sprintf("/api/v1/subcategories/%d", sid), nil); r.Status != 204 {
+		t.Errorf("delete sub: %d", r.Status)
+	}
+	if r = call(t, "DELETE", fmt.Sprintf("/api/v1/categories/%d", cid), nil); r.Status != 204 {
+		t.Errorf("delete category: %d", r.Status)
+	}
+	if r = call(t, "GET", fmt.Sprintf("/api/v1/categories/%d", cid), nil); r.Status != 404 {
+		t.Errorf("get after delete: %d", r.Status)
+	}
+	// renaming a category to an existing name conflicts
+	a := id(call(t, "POST", "/api/v1/categories", map[string]any{"name": "A"}).Body["id"])
+	if r = call(t, "PUT", fmt.Sprintf("/api/v1/categories/%d", a), map[string]any{"name": "NoColour"}); r.Status != 409 {
+		t.Errorf("rename to duplicate: %d", r.Status)
 	}
 }

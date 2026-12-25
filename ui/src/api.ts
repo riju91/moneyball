@@ -1,4 +1,4 @@
-import type { Category, Expense, ExpensePage, ExpensePayload, ListFilters } from "./types";
+import type { Category, Expense, ExpensePage, ExpensePayload, ListFilters, Recurring, RecurringPayload, Subcategory } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public fields: Record<string, string> = {}) {
@@ -33,5 +33,21 @@ export const api = {
     request<Expense>(`/expenses/${id}`, { method: "PUT", body: JSON.stringify(p) }),
   deleteExpense: (id: number | string) => request<void>(`/expenses/${id}`, { method: "DELETE" }),
   categories: () => request<Category[]>("/categories"),
+  createCategory: (name: string, color: string) =>
+    request<Category>("/categories", { method: "POST", body: JSON.stringify({ name, color }) }),
+  updateCategory: (id: number, name: string, color: string) =>
+    request<Category>(`/categories/${id}`, { method: "PUT", body: JSON.stringify({ name, color }) }),
+  deleteCategory: (id: number) => request<void>(`/categories/${id}`, { method: "DELETE" }),
+  createSubcategory: (categoryId: number, name: string) =>
+    request<Subcategory>(`/categories/${categoryId}/subcategories`, { method: "POST", body: JSON.stringify({ name }) }),
+  updateSubcategory: (id: number, name: string) =>
+    request<Subcategory>(`/subcategories/${id}`, { method: "PUT", body: JSON.stringify({ name }) }),
+  deleteSubcategory: (id: number) => request<void>(`/subcategories/${id}`, { method: "DELETE" }),
+  createRecurring: (p: RecurringPayload) =>
+    request<Recurring>("/recurring-expenses", { method: "POST", body: JSON.stringify(p) }),
+  getRecurring: (id: number | string) => request<Recurring>(`/recurring-expenses/${id}`),
+  updateRecurring: (id: number | string, p: Omit<ExpensePayload, "date">) =>
+    request<Recurring>(`/recurring-expenses/${id}`, { method: "PUT", body: JSON.stringify(p) }),
+  deleteRecurring: (id: number | string) => request<void>(`/recurring-expenses/${id}`, { method: "DELETE" }),
   paymentMethods: () => request<string[]>("/payment-methods"),
 };

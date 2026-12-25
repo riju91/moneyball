@@ -20,7 +20,7 @@ var _ domain.ExpenseRepository = (*ExpenseRepo)(nil)
 const selectExpense = `
 SELECT e.id, e.expense_date, e.payment_method, e.amount_paise,
        c.id, c.name, c.color, s.id, s.name,
-       e.description, e.created_at, e.updated_at
+       e.description, e.created_at, e.updated_at, e.recurring_expense_id
 FROM expenses e
 JOIN categories c    ON c.id = e.category_id
 JOIN subcategories s ON s.id = e.subcategory_id`
@@ -29,7 +29,7 @@ func scanExpense(row pgx.Row) (*domain.Expense, error) {
 	var e domain.Expense
 	err := row.Scan(&e.ID, &e.Date, &e.PaymentMethod, &e.AmountPaise,
 		&e.Category.ID, &e.Category.Name, &e.Category.Color, &e.Subcategory.ID, &e.Subcategory.Name,
-		&e.Description, &e.CreatedAt, &e.UpdatedAt)
+		&e.Description, &e.CreatedAt, &e.UpdatedAt, &e.RecurringExpenseID)
 	if err != nil {
 		return nil, err
 	}

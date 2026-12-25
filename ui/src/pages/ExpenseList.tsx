@@ -89,7 +89,7 @@ export default function ExpenseList() {
             {data?.items.map((e) => (
               <tr key={e.id} tabIndex={0} className="clickable" onClick={() => edit(e.id)}
                   onKeyDown={(ev) => ev.key === "Enter" && edit(e.id)} aria-label={`Edit expense ${e.id}`}>
-                <td>{formatDate(e.date)}</td>
+                <td>{formatDate(e.date)}{e.recurringExpenseId && <span className="repeat-mark" title="Part of a recurring expense" aria-label="recurring"> 🔁</span>}</td>
                 <td><CategoryChip name={e.category.name} color={e.category.color} /></td>
                 <td>{e.subcategory.name}</td>
                 <td><PaymentBadge method={e.paymentMethod} /></td>

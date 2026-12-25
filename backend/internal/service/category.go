@@ -28,6 +28,10 @@ func validName(ve *domain.ValidationError, name string) string {
 	return name
 }
 
+func (s *categoryService) Get(ctx context.Context, id int64) (*domain.Category, error) {
+	return s.repo.GetCategory(ctx, id)
+}
+
 func (s *categoryService) List(ctx context.Context) ([]domain.Category, error) {
 	return s.repo.List(ctx)
 }

@@ -31,6 +31,7 @@ make test-ui            # Vitest
 
 `POST/GET/PUT/DELETE /expenses[/{id}]`, `GET /expenses?page&pageSize&categoryId&subcategoryId&dateFrom&dateTo&paymentMethod&sort`,
 `GET /categories`, category/subcategory CRUD, `GET /payment-methods`, plus `/healthz` and `/readyz`.
+`POST/GET/PUT/DELETE /recurring-expenses[/{id}]` (create a weekly/monthly series of 2–52 entries; `PUT` bulk-edits all entries, `DELETE` removes the whole series), `GET /categories/{id}`.
 Required expense fields: `date`, `amount` (rupees), `categoryId`, `subcategoryId`; `paymentMethod` and `description` are optional.
 
 ## Deploy (Kubernetes)

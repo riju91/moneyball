@@ -18,6 +18,7 @@ import (
 type Deps struct {
 	Expenses       domain.ExpenseService
 	Categories     domain.CategoryService
+	Recurring      domain.RecurringService
 	Pinger         domain.Pinger
 	Logger         *slog.Logger
 	AllowedOrigins []string
@@ -46,11 +47,18 @@ func NewRouter(d Deps) http.Handler {
 			r.Put("/{id}", h.updateExpense)
 			r.Delete("/{id}", h.deleteExpense)
 		})
+		r.Route("/recurring-expenses", func(r chi.Router) {
+			r.Post("/", h.createRecurring)
+			r.Get("/{id}", h.getRecurring)
+			r.Put("/{id}", h.updateRecurring)
+			r.Delete("/{id}", h.deleteRecurring)
+		})
 		r.Get("/payment-methods", func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, 200, domain.PaymentMethods)
 		})
 		r.Get("/categories", h.listCategories)
 		r.Post("/categories", h.createCategory)
+		r.Get("/categories/{id}", h.getCategory)
 		r.Put("/categories/{id}", h.updateCategory)
 		r.Delete("/categories/{id}", h.deleteCategory)
 		r.Post("/categories/{id}/subcategories", h.createSubcategory)
@@ -329,4 +337,84 @@ func (h *Handler) deleteSubcategory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---- recurring expenses ----
+
+func (h *Handler) createRecurring(w http.ResponseWriter, r *http.Request) {
+	var req recurringRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	in, ve := req.toInput()
+	if ve.HasErrors() {
+		writeError(w, h.Logger, ve)
+		return
+	}
+	rec, err := h.Recurring.Create(r.Context(), in)
+	if err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, toRecurringResponse(rec))
+}
+
+func (h *Handler) getRecurring(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(w, r)
+	if !ok {
+		return
+	}
+	rec, err := h.Recurring.Get(r.Context(), id)
+	if err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	writeJSON(w, 200, toRecurringResponse(rec))
+}
+
+func (h *Handler) updateRecurring(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(w, r)
+	if !ok {
+		return
+	}
+	var req recurringUpdateRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	u, ve := req.toUpdate()
+	if ve.HasErrors() {
+		writeError(w, h.Logger, ve)
+		return
+	}
+	rec, err := h.Recurring.Update(r.Context(), id, u)
+	if err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	writeJSON(w, 200, toRecurringResponse(rec))
+}
+
+func (h *Handler) deleteRecurring(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(w, r)
+	if !ok {
+		return
+	}
+	if err := h.Recurring.Delete(r.Context(), id); err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) getCategory(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(w, r)
+	if !ok {
+		return
+	}
+	c, err := h.Categories.Get(r.Context(), id)
+	if err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	writeJSON(w, 200, c)
 }

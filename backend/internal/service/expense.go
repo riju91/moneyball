@@ -26,8 +26,14 @@ func NewExpenseService(e domain.ExpenseRepository, c domain.CategoryRepository) 
 }
 
 func (s *expenseService) validate(ctx context.Context, in *domain.ExpenseInput) error {
+	return validateExpenseInput(ctx, s.categories, in, true)
+}
+
+// validateExpenseInput checks an expense payload; shared with recurring series.
+// The date is only checked when requireDate is set (bulk series edits have none).
+func validateExpenseInput(ctx context.Context, cats domain.CategoryRepository, in *domain.ExpenseInput, requireDate bool) error {
 	ve := domain.NewValidationError()
-	if in.Date.IsZero() {
+	if requireDate && in.Date.IsZero() {
 		ve.Add("date", "date is required")
 	}
 	if in.AmountPaise <= 0 {
@@ -52,7 +58,7 @@ func (s *expenseService) validate(ctx context.Context, in *domain.ExpenseInput) 
 		ve.Add("subcategoryId", "subcategory is required")
 	}
 	if in.CategoryID > 0 && in.SubcategoryID > 0 {
-		ok, err := s.categories.SubcategoryBelongs(ctx, in.SubcategoryID, in.CategoryID)
+		ok, err := cats.SubcategoryBelongs(ctx, in.SubcategoryID, in.CategoryID)
 		if err != nil {
 			return err
 		}

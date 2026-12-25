@@ -61,6 +61,7 @@ func run() error {
 	router := handler.NewRouter(handler.Deps{
 		Expenses:       service.NewExpenseService(repository.NewExpenseRepo(pool), catRepo),
 		Categories:     service.NewCategoryService(catRepo),
+		Recurring:      service.NewRecurringService(repository.NewRecurringRepo(pool), catRepo),
 		Pinger:         pool,
 		Logger:         logger,
 		AllowedOrigins: cfg.Server.AllowedOrigins,

@@ -88,15 +88,16 @@ func (r expenseRequest) toInput() (domain.ExpenseInput, *domain.ValidationError)
 }
 
 type expenseResponse struct {
-	ID            int64      `json:"id"`
-	Date          string     `json:"date"`
-	PaymentMethod *string    `json:"paymentMethod"`
-	Amount        Rupees     `json:"amount"`
-	Category      domain.Ref `json:"category"`
-	Subcategory   domain.Ref `json:"subcategory"`
-	Description   string     `json:"description"`
-	CreatedAt     time.Time  `json:"createdAt"`
-	UpdatedAt     time.Time  `json:"updatedAt"`
+	ID                 int64      `json:"id"`
+	Date               string     `json:"date"`
+	PaymentMethod      *string    `json:"paymentMethod"`
+	Amount             Rupees     `json:"amount"`
+	Category           domain.Ref `json:"category"`
+	Subcategory        domain.Ref `json:"subcategory"`
+	Description        string     `json:"description"`
+	CreatedAt          time.Time  `json:"createdAt"`
+	UpdatedAt          time.Time  `json:"updatedAt"`
+	RecurringExpenseID *int64     `json:"recurringExpenseId"`
 }
 
 func toExpenseResponse(e *domain.Expense) expenseResponse {
@@ -104,6 +105,7 @@ func toExpenseResponse(e *domain.Expense) expenseResponse {
 		ID: e.ID, Date: e.Date.Format(dateLayout), PaymentMethod: e.PaymentMethod,
 		Amount: Rupees(e.AmountPaise), Category: e.Category, Subcategory: e.Subcategory,
 		Description: e.Description, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
+		RecurringExpenseID: e.RecurringExpenseID,
 	}
 }
 
@@ -123,4 +125,71 @@ type categoryRequest struct {
 
 type subcategoryRequest struct {
 	Name string `json:"name"`
+}
+
+// ---- recurring expenses ----
+
+type recurringRequest struct {
+	StartDate     string      `json:"startDate"`
+	Frequency     string      `json:"frequency"`
+	Occurrences   int         `json:"occurrences"`
+	PaymentMethod *string     `json:"paymentMethod"`
+	Amount        json.Number `json:"amount"`
+	CategoryID    int64       `json:"categoryId"`
+	SubcategoryID int64       `json:"subcategoryId"`
+	Description   string      `json:"description"`
+}
+
+func (r recurringRequest) toInput() (domain.RecurringInput, *domain.ValidationError) {
+	base, ve := expenseRequest{Date: r.StartDate, PaymentMethod: r.PaymentMethod, Amount: r.Amount,
+		CategoryID: r.CategoryID, SubcategoryID: r.SubcategoryID, Description: r.Description}.toInput()
+	if v, ok := ve.Fields["date"]; ok {
+		delete(ve.Fields, "date")
+		ve.Add("startDate", v)
+	}
+	return domain.RecurringInput{ExpenseInput: base, Frequency: r.Frequency, Occurrences: r.Occurrences}, ve
+}
+
+type recurringUpdateRequest struct {
+	PaymentMethod *string     `json:"paymentMethod"`
+	Amount        json.Number `json:"amount"`
+	CategoryID    int64       `json:"categoryId"`
+	SubcategoryID int64       `json:"subcategoryId"`
+	Description   string      `json:"description"`
+}
+
+func (r recurringUpdateRequest) toUpdate() (domain.RecurringUpdate, *domain.ValidationError) {
+	// reuse expense parsing with a throwaway date; the date is not part of a bulk edit
+	base, ve := expenseRequest{Date: "2000-01-01", PaymentMethod: r.PaymentMethod, Amount: r.Amount,
+		CategoryID: r.CategoryID, SubcategoryID: r.SubcategoryID, Description: r.Description}.toInput()
+	return domain.RecurringUpdate{PaymentMethod: base.PaymentMethod, AmountPaise: base.AmountPaise,
+		CategoryID: base.CategoryID, SubcategoryID: base.SubcategoryID, Description: base.Description}, ve
+}
+
+type recurringResponse struct {
+	ID            int64             `json:"id"`
+	Frequency     string            `json:"frequency"`
+	StartDate     string            `json:"startDate"`
+	Occurrences   int               `json:"occurrences"`
+	PaymentMethod *string           `json:"paymentMethod"`
+	Amount        Rupees            `json:"amount"`
+	Category      domain.Ref        `json:"category"`
+	Subcategory   domain.Ref        `json:"subcategory"`
+	Description   string            `json:"description"`
+	CreatedAt     time.Time         `json:"createdAt"`
+	UpdatedAt     time.Time         `json:"updatedAt"`
+	Expenses      []expenseResponse `json:"expenses"`
+}
+
+func toRecurringResponse(r *domain.RecurringExpense) recurringResponse {
+	out := recurringResponse{
+		ID: r.ID, Frequency: r.Frequency, StartDate: r.StartDate.Format(dateLayout), Occurrences: r.Occurrences,
+		PaymentMethod: r.PaymentMethod, Amount: Rupees(r.AmountPaise), Category: r.Category, Subcategory: r.Subcategory,
+		Description: r.Description, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		Expenses: make([]expenseResponse, 0, len(r.Expenses)),
+	}
+	for i := range r.Expenses {
+		out.Expenses = append(out.Expenses, toExpenseResponse(&r.Expenses[i]))
+	}
+	return out
 }

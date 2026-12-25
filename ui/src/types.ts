@@ -8,6 +8,7 @@ export interface Expense {
   category: Ref;
   subcategory: Ref;
   description: string;
+  recurringExpenseId: number | null;
 }
 
 export interface ExpensePayload {
@@ -37,4 +38,25 @@ export interface ListFilters {
   dateFrom?: string;
   dateTo?: string;
   page?: string;
+}
+
+export type Frequency = "WEEKLY" | "MONTHLY";
+
+export interface RecurringPayload extends ExpensePayload {
+  startDate: string;
+  frequency: Frequency;
+  occurrences: number;
+}
+
+export interface Recurring {
+  id: number;
+  frequency: Frequency;
+  startDate: string;
+  occurrences: number;
+  paymentMethod: string | null;
+  amount: number;
+  category: Ref;
+  subcategory: Ref;
+  description: string;
+  expenses: Expense[];
 }

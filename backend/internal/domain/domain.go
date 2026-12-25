@@ -71,6 +71,8 @@ type Expense struct {
 	Description   string
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	// RecurringExpenseID is set when the expense belongs to a recurring series.
+	RecurringExpenseID *int64
 }
 
 // ExpenseInput is the validated payload for create/update.
@@ -116,6 +118,66 @@ type ExpenseRepository interface {
 	List(ctx context.Context, f ExpenseFilter) (*ExpensePage, error)
 }
 
+// Recurrence frequencies.
+const (
+	FrequencyWeekly  = "WEEKLY"
+	FrequencyMonthly = "MONTHLY"
+
+	MinOccurrences = 2
+	MaxOccurrences = 52
+)
+
+// RecurringExpense is a series template; Expenses holds its current entries.
+type RecurringExpense struct {
+	ID            int64
+	Frequency     string
+	StartDate     time.Time
+	Occurrences   int
+	PaymentMethod *string
+	AmountPaise   int64
+	Category      Ref
+	Subcategory   Ref
+	Description   string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	Expenses      []Expense
+}
+
+// RecurringInput creates a series; ExpenseInput.Date is the start date.
+type RecurringInput struct {
+	ExpenseInput
+	Frequency   string
+	Occurrences int
+}
+
+// RecurringUpdate holds the fields editable in bulk (applied to every entry).
+type RecurringUpdate struct {
+	PaymentMethod *string
+	AmountPaise   int64
+	CategoryID    int64
+	SubcategoryID int64
+	Description   string
+}
+
+// RecurringRepository persists recurring series and their entries.
+type RecurringRepository interface {
+	// Create stores the series and one expense per date, atomically.
+	Create(ctx context.Context, in RecurringInput, dates []time.Time) (*RecurringExpense, error)
+	Get(ctx context.Context, id int64) (*RecurringExpense, error)
+	// Update applies the bulk edit to the series and all its entries.
+	Update(ctx context.Context, id int64, in RecurringUpdate) (*RecurringExpense, error)
+	// Delete removes the series and all its entries.
+	Delete(ctx context.Context, id int64) error
+}
+
+// RecurringService holds recurring-expense business rules.
+type RecurringService interface {
+	Create(ctx context.Context, in RecurringInput) (*RecurringExpense, error)
+	Get(ctx context.Context, id int64) (*RecurringExpense, error)
+	Update(ctx context.Context, id int64, in RecurringUpdate) (*RecurringExpense, error)
+	Delete(ctx context.Context, id int64) error
+}
+
 // CategoryRepository persists categories and subcategories.
 type CategoryRepository interface {
 	List(ctx context.Context) ([]Category, error)
@@ -142,6 +204,7 @@ type ExpenseService interface {
 
 // CategoryService holds category business rules.
 type CategoryService interface {
+	Get(ctx context.Context, id int64) (*Category, error)
 	List(ctx context.Context) ([]Category, error)
 	CreateCategory(ctx context.Context, name, color string) (*Category, error)
 	UpdateCategory(ctx context.Context, id int64, name, color string) (*Category, error)

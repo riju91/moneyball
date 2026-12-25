@@ -152,3 +152,24 @@ Authentication/multi-user, recurring expenses, budgets, charts/reports, multi-cu
 - Auth: none (single user); protect at ingress/network level when deployed.
 - Postgres: docker-compose provided as an optional convenience; a locally installed Postgres works via config.
 - Remaining defaults (BIGSERIAL ids, amounts stored in paise, `chi` + `pgx`, built-in migration runner) stand unless changed.
+
+## 14. v1.1 additions
+
+### 14.1 Recurring expenses
+- New table `recurring_expenses` (`id`, `frequency` WEEKLY|MONTHLY, `start_date`, `occurrences` 2..52, plus the shared expense fields: `amount_paise`, `payment_method` (nullable), `category_id`, `subcategory_id`, `description`, timestamps; same category/subcategory composite FK).
+- New nullable column `expenses.recurring_expense_id` → `recurring_expenses(id) ON DELETE CASCADE`. NULL = ordinary expense.
+- Occurrence dates: occurrence *i* (0-based, *i* < `occurrences`) is `start + 7·i days` (weekly) or `start + i months` (monthly, day clamped to month end, always computed from the start date: 31 Jan → 28 Feb → 31 Mar). The start date is occurrence 0, so `occurrences` is the total number of entries.
+- Limits: `occurrences` must be between 2 and 52 (53+ is rejected with 400).
+- API:
+  - `POST /api/v1/recurring-expenses` – body `{startDate, frequency, occurrences, amount, paymentMethod?, categoryId, subcategoryId, description?}`; creates the template and all entries in one transaction; 201 with the series and its entries.
+  - `GET /api/v1/recurring-expenses/{id}` – series with its current entries.
+  - `PUT /api/v1/recurring-expenses/{id}` – **bulk edit**: body `{amount, paymentMethod?, categoryId, subcategoryId, description?}` applied to the template and *all* of its entries (dates/frequency/count are not changed; this overwrites individual edits to those fields).
+  - `DELETE /api/v1/recurring-expenses/{id}` – deletes the series and **all** its entries.
+- Entries of a series remain normal expenses: `PUT`/`DELETE /expenses/{id}` change or remove just that entry (the series row is kept; deleting individual entries does not change `occurrences`). Expense responses include `recurringExpenseId` (null for ordinary expenses).
+- UI: on *Add expense*, a "Repeat this expense" checkbox reveals frequency and number of times (1–52 validated) and relabels the date as "Start date", with a preview of the generated dates. On the edit page of a series entry a banner offers "Apply to all entries in series" and "Delete entire series"; the normal Save only changes that entry. List rows show a 🔁 marker.
+
+### 14.2 Add subcategory from the expense form
+The subcategory dropdown has a "+ Add new subcategory…" option; choosing it reveals an inline name field that calls `POST /categories/{id}/subcategories`, then selects the new subcategory.
+
+### 14.3 Category management page
+New `/categories` page (nav link "Categories") with full CRUD for categories (name, colour) and subcategories. Backend adds `GET /categories/{id}` to the existing category/subcategory endpoints. Deleting a category that still has subcategories, or either kind that is used by expenses/series, returns 409 and the UI shows the reason.

@@ -12,8 +12,8 @@ const categories = [
 ];
 const page: ExpensePage = {
   items: [
-    { id: 5, date: "2026-03-04", paymentMethod: "UPI", amount: 450.5, category: { id: 1, name: "Food", color: "#f97316" }, subcategory: { id: 10, name: "Dining" }, description: "Dinner" },
-    { id: 6, date: "2026-03-03", paymentMethod: null, amount: 99, category: { id: 2, name: "Transport" }, subcategory: { id: 20, name: "Fuel" }, description: "" },
+    { id: 5, date: "2026-03-04", paymentMethod: "UPI", amount: 450.5, category: { id: 1, name: "Food", color: "#f97316" }, subcategory: { id: 10, name: "Dining" }, description: "Dinner", recurringExpenseId: null },
+    { id: 6, date: "2026-03-03", paymentMethod: null, amount: 99, category: { id: 2, name: "Transport" }, subcategory: { id: 20, name: "Fuel" }, description: "", recurringExpenseId: null },
   ],
   page: 1, pageSize: 20, totalItems: 2, totalPages: 1, totalAmount: 549.5,
 };
