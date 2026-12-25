@@ -1,0 +1,157 @@
+// Package domain holds core models, errors and the interfaces that the
+// repository, service and handler layers depend on.
+package domain
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+var (
+	ErrNotFound = errors.New("not found")
+	ErrConflict = errors.New("conflict")
+)
+
+// ValidationError carries per-field validation messages.
+type ValidationError struct {
+	Fields map[string]string
+}
+
+func (e *ValidationError) Error() string { return "validation failed" }
+
+func NewValidationError() *ValidationError { return &ValidationError{Fields: map[string]string{}} }
+
+func (e *ValidationError) Add(field, msg string) { e.Fields[field] = msg }
+func (e *ValidationError) HasErrors() bool       { return len(e.Fields) > 0 }
+
+// Payment methods. Payment method on an expense is optional (nil).
+var PaymentMethods = []string{"UPI", "CREDIT_CARD", "DEBIT_CARD", "CASH", "NET_BANKING", "WALLET", "OTHER"}
+
+func IsValidPaymentMethod(m string) bool {
+	for _, p := range PaymentMethods {
+		if p == m {
+			return true
+		}
+	}
+	return false
+}
+
+// PaymentMethodNone is the filter value matching expenses with no payment method.
+const PaymentMethodNone = "NONE"
+
+type Subcategory struct {
+	ID         int64  `json:"id"`
+	CategoryID int64  `json:"categoryId"`
+	Name       string `json:"name"`
+}
+
+type Category struct {
+	ID            int64         `json:"id"`
+	Name          string        `json:"name"`
+	Color         string        `json:"color"`
+	Subcategories []Subcategory `json:"subcategories"`
+}
+
+// Ref is a lightweight id/name pair embedded in expenses.
+type Ref struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Color string `json:"color,omitempty"`
+}
+
+// Expense amounts are held in paise.
+type Expense struct {
+	ID            int64
+	Date          time.Time // date only (UTC midnight)
+	PaymentMethod *string
+	AmountPaise   int64
+	Category      Ref
+	Subcategory   Ref
+	Description   string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+// ExpenseInput is the validated payload for create/update.
+type ExpenseInput struct {
+	Date          time.Time
+	PaymentMethod *string
+	AmountPaise   int64
+	CategoryID    int64
+	SubcategoryID int64
+	Description   string
+}
+
+const (
+	SortDateDesc   = "date_desc"
+	SortDateAsc    = "date_asc"
+	SortAmountDesc = "amount_desc"
+	SortAmountAsc  = "amount_asc"
+)
+
+type ExpenseFilter struct {
+	CategoryID    *int64
+	SubcategoryID *int64
+	DateFrom      *time.Time
+	DateTo        *time.Time
+	PaymentMethod *string // a method, or PaymentMethodNone
+	Sort          string
+	Page          int
+	PageSize      int
+}
+
+type ExpensePage struct {
+	Items            []Expense
+	Total            int
+	TotalAmountPaise int64
+}
+
+// ExpenseRepository persists expenses.
+type ExpenseRepository interface {
+	Create(ctx context.Context, in ExpenseInput) (*Expense, error)
+	Get(ctx context.Context, id int64) (*Expense, error)
+	Update(ctx context.Context, id int64, in ExpenseInput) (*Expense, error)
+	Delete(ctx context.Context, id int64) error
+	List(ctx context.Context, f ExpenseFilter) (*ExpensePage, error)
+}
+
+// CategoryRepository persists categories and subcategories.
+type CategoryRepository interface {
+	List(ctx context.Context) ([]Category, error)
+	GetCategory(ctx context.Context, id int64) (*Category, error)
+	CreateCategory(ctx context.Context, name, color string) (*Category, error)
+	UpdateCategory(ctx context.Context, id int64, name, color string) (*Category, error)
+	DeleteCategory(ctx context.Context, id int64) error
+	CreateSubcategory(ctx context.Context, categoryID int64, name string) (*Subcategory, error)
+	UpdateSubcategory(ctx context.Context, id int64, name string) (*Subcategory, error)
+	DeleteSubcategory(ctx context.Context, id int64) error
+	// SubcategoryBelongs reports whether the subcategory exists under the category.
+	SubcategoryBelongs(ctx context.Context, subcategoryID, categoryID int64) (bool, error)
+	CategoryExists(ctx context.Context, id int64) (bool, error)
+}
+
+// ExpenseService holds expense business rules.
+type ExpenseService interface {
+	Create(ctx context.Context, in ExpenseInput) (*Expense, error)
+	Get(ctx context.Context, id int64) (*Expense, error)
+	Update(ctx context.Context, id int64, in ExpenseInput) (*Expense, error)
+	Delete(ctx context.Context, id int64) error
+	List(ctx context.Context, f ExpenseFilter) (*ExpensePage, error)
+}
+
+// CategoryService holds category business rules.
+type CategoryService interface {
+	List(ctx context.Context) ([]Category, error)
+	CreateCategory(ctx context.Context, name, color string) (*Category, error)
+	UpdateCategory(ctx context.Context, id int64, name, color string) (*Category, error)
+	DeleteCategory(ctx context.Context, id int64) error
+	CreateSubcategory(ctx context.Context, categoryID int64, name string) (*Subcategory, error)
+	UpdateSubcategory(ctx context.Context, id int64, name string) (*Subcategory, error)
+	DeleteSubcategory(ctx context.Context, id int64) error
+}
+
+// Pinger is used by the readiness probe.
+type Pinger interface {
+	Ping(ctx context.Context) error
+}

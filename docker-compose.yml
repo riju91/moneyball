@@ -1,0 +1,12 @@
+# Optional: local PostgreSQL for development (use `make db-up`).
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: moneyball
+      POSTGRES_PASSWORD: moneyball
+      POSTGRES_DB: moneyball
+    ports: ["5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data", "./scripts/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro"]
+volumes:
+  pgdata:

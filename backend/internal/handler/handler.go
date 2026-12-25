@@ -1,0 +1,332 @@
+package handler
+
+import (
+	"context"
+	"log/slog"
+	"math"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+
+	"moneyball/backend/internal/domain"
+)
+
+// Deps are the collaborators the HTTP layer needs.
+type Deps struct {
+	Expenses       domain.ExpenseService
+	Categories     domain.CategoryService
+	Pinger         domain.Pinger
+	Logger         *slog.Logger
+	AllowedOrigins []string
+}
+
+type Handler struct{ Deps }
+
+// NewRouter builds the HTTP router.
+func NewRouter(d Deps) http.Handler {
+	if d.Logger == nil {
+		d.Logger = slog.Default()
+	}
+	h := &Handler{d}
+	r := chi.NewRouter()
+	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
+	r.Use(h.requestLog, cors(d.AllowedOrigins))
+
+	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
+	r.Get("/readyz", h.ready)
+
+	r.Route("/api/v1", func(r chi.Router) {
+		r.Route("/expenses", func(r chi.Router) {
+			r.Get("/", h.listExpenses)
+			r.Post("/", h.createExpense)
+			r.Get("/{id}", h.getExpense)
+			r.Put("/{id}", h.updateExpense)
+			r.Delete("/{id}", h.deleteExpense)
+		})
+		r.Get("/payment-methods", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, 200, domain.PaymentMethods)
+		})
+		r.Get("/categories", h.listCategories)
+		r.Post("/categories", h.createCategory)
+		r.Put("/categories/{id}", h.updateCategory)
+		r.Delete("/categories/{id}", h.deleteCategory)
+		r.Post("/categories/{id}/subcategories", h.createSubcategory)
+		r.Put("/subcategories/{id}", h.updateSubcategory)
+		r.Delete("/subcategories/{id}", h.deleteSubcategory)
+	})
+	return r
+}
+
+func (h *Handler) ready(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if h.Pinger != nil {
+		if err := h.Pinger.Ping(ctx); err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "db unavailable"})
+			return
+		}
+	}
+	writeJSON(w, 200, map[string]string{"status": "ready"})
+}
+
+func idParam(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
+		badRequest(w, "invalid id")
+		return 0, false
+	}
+	return id, true
+}
+
+// ---- expenses ----
+
+func (h *Handler) createExpense(w http.ResponseWriter, r *http.Request) {
+	var req expenseRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	in, ve := req.toInput()
+	if ve.HasErrors() {
+		writeError(w, h.Logger, ve)
+		return
+	}
+	e, err := h.Expenses.Create(r.Context(), in)
+	if err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, toExpenseResponse(e))
+}
+
+func (h *Handler) getExpense(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(w, r)
+	if !ok {
+		return
+	}
+	e, err := h.Expenses.Get(r.Context(), id)
+	if err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	writeJSON(w, 200, toExpenseResponse(e))
+}
+
+func (h *Handler) updateExpense(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(w, r)
+	if !ok {
+		return
+	}
+	var req expenseRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	in, ve := req.toInput()
+	if ve.HasErrors() {
+		writeError(w, h.Logger, ve)
+		return
+	}
+	e, err := h.Expenses.Update(r.Context(), id, in)
+	if err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	writeJSON(w, 200, toExpenseResponse(e))
+}
+
+func (h *Handler) deleteExpense(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(w, r)
+	if !ok {
+		return
+	}
+	if err := h.Expenses.Delete(r.Context(), id); err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func parseFilter(r *http.Request) (domain.ExpenseFilter, *domain.ValidationError) {
+	q := r.URL.Query()
+	ve := domain.NewValidationError()
+	f := domain.ExpenseFilter{Sort: q.Get("sort")}
+
+	intParam := func(name string, dst *int, min int) {
+		if v := q.Get(name); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < min {
+				ve.Add(name, "must be an integer >= "+strconv.Itoa(min))
+				return
+			}
+			*dst = n
+		}
+	}
+	idParam := func(name string) *int64 {
+		v := q.Get(name)
+		if v == "" {
+			return nil
+		}
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			ve.Add(name, "must be a positive integer")
+			return nil
+		}
+		return &n
+	}
+	dateParam := func(name string) *time.Time {
+		v := q.Get(name)
+		if v == "" {
+			return nil
+		}
+		d, err := time.Parse(dateLayout, v)
+		if err != nil {
+			ve.Add(name, "must be in YYYY-MM-DD format")
+			return nil
+		}
+		return &d
+	}
+	intParam("page", &f.Page, 1)
+	intParam("pageSize", &f.PageSize, 1)
+	f.CategoryID = idParam("categoryId")
+	f.SubcategoryID = idParam("subcategoryId")
+	f.DateFrom = dateParam("dateFrom")
+	f.DateTo = dateParam("dateTo")
+	if v := q.Get("paymentMethod"); v != "" {
+		f.PaymentMethod = &v
+	}
+	return f, ve
+}
+
+func (h *Handler) listExpenses(w http.ResponseWriter, r *http.Request) {
+	f, ve := parseFilter(r)
+	if ve.HasErrors() {
+		writeError(w, h.Logger, ve)
+		return
+	}
+	page, err := h.Expenses.List(r.Context(), f)
+	if err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	// the service normalises page/pageSize defaults; recompute for the response
+	pageNo, size := f.Page, f.PageSize
+	if pageNo < 1 {
+		pageNo = 1
+	}
+	if size < 1 {
+		size = 20
+	}
+	if size > 100 {
+		size = 100
+	}
+	resp := expenseListResponse{
+		Items: make([]expenseResponse, 0, len(page.Items)), Page: pageNo, PageSize: size,
+		TotalItems: page.Total, TotalPages: int(math.Ceil(float64(page.Total) / float64(size))),
+		TotalAmount: Rupees(page.TotalAmountPaise),
+	}
+	for i := range page.Items {
+		resp.Items = append(resp.Items, toExpenseResponse(&page.Items[i]))
+	}
+	writeJSON(w, 200, resp)
+}
+
+// ---- categories ----
+
+func (h *Handler) listCategories(w http.ResponseWriter, r *http.Request) {
+	cats, err := h.Categories.List(r.Context())
+	if err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	writeJSON(w, 200, cats)
+}
+
+func (h *Handler) createCategory(w http.ResponseWriter, r *http.Request) {
+	var req categoryRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	c, err := h.Categories.CreateCategory(r.Context(), req.Name, req.Color)
+	if err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, c)
+}
+
+func (h *Handler) updateCategory(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(w, r)
+	if !ok {
+		return
+	}
+	var req categoryRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	c, err := h.Categories.UpdateCategory(r.Context(), id, req.Name, req.Color)
+	if err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	writeJSON(w, 200, c)
+}
+
+func (h *Handler) deleteCategory(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(w, r)
+	if !ok {
+		return
+	}
+	if err := h.Categories.DeleteCategory(r.Context(), id); err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) createSubcategory(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(w, r)
+	if !ok {
+		return
+	}
+	var req subcategoryRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	s, err := h.Categories.CreateSubcategory(r.Context(), id, req.Name)
+	if err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, s)
+}
+
+func (h *Handler) updateSubcategory(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(w, r)
+	if !ok {
+		return
+	}
+	var req subcategoryRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	s, err := h.Categories.UpdateSubcategory(r.Context(), id, req.Name)
+	if err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	writeJSON(w, 200, s)
+}
+
+func (h *Handler) deleteSubcategory(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(w, r)
+	if !ok {
+		return
+	}
+	if err := h.Categories.DeleteSubcategory(r.Context(), id); err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

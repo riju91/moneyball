@@ -1,0 +1,3 @@
+bin/
+integration/
+*_test.go

@@ -1,0 +1,212 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"moneyball/backend/internal/domain"
+)
+
+type fakeExpenses struct {
+	in     domain.ExpenseInput
+	filter domain.ExpenseFilter
+	err    error
+}
+
+func (f *fakeExpenses) Create(_ context.Context, in domain.ExpenseInput) (*domain.Expense, error) {
+	f.in = in
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &domain.Expense{ID: 7, Date: in.Date, AmountPaise: in.AmountPaise, PaymentMethod: in.PaymentMethod,
+		Category: domain.Ref{ID: 1, Name: "Food"}, Subcategory: domain.Ref{ID: 2, Name: "Dining"}}, nil
+}
+func (f *fakeExpenses) Get(_ context.Context, id int64) (*domain.Expense, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &domain.Expense{ID: id, Date: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), AmountPaise: 45050}, nil
+}
+func (f *fakeExpenses) Update(ctx context.Context, id int64, in domain.ExpenseInput) (*domain.Expense, error) {
+	return f.Create(ctx, in)
+}
+func (f *fakeExpenses) Delete(context.Context, int64) error { return f.err }
+func (f *fakeExpenses) List(_ context.Context, fl domain.ExpenseFilter) (*domain.ExpensePage, error) {
+	f.filter = fl
+	return &domain.ExpensePage{Items: []domain.Expense{{ID: 1}}, Total: 45, TotalAmountPaise: 123456}, f.err
+}
+
+type fakeCats struct{ domain.CategoryService }
+
+func (fakeCats) List(context.Context) ([]domain.Category, error) {
+	return []domain.Category{{ID: 1, Name: "Food", Subcategories: []domain.Subcategory{}}}, nil
+}
+
+type failPinger struct{}
+
+func (failPinger) Ping(context.Context) error { return context.DeadlineExceeded }
+
+func do(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func newRouter(f *fakeExpenses) http.Handler {
+	return NewRouter(Deps{Expenses: f, Categories: fakeCats{}, Pinger: failPinger{}})
+}
+
+func TestCreateExpense(t *testing.T) {
+	f := &fakeExpenses{}
+	rec := do(t, newRouter(f), "POST", "/api/v1/expenses",
+		`{"date":"2026-03-04","amount":450.5,"categoryId":1,"subcategoryId":2}`)
+	if rec.Code != 201 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if f.in.AmountPaise != 45050 || f.in.PaymentMethod != nil {
+		t.Errorf("bad input: %+v", f.in)
+	}
+	if !strings.Contains(rec.Body.String(), `"amount":450.50`) || !strings.Contains(rec.Body.String(), `"paymentMethod":null`) {
+		t.Errorf("unexpected body: %s", rec.Body)
+	}
+}
+
+func TestCreateExpenseValidationErrors(t *testing.T) {
+	tests := []struct{ name, body, field string }{
+		{"missing date", `{"amount":10,"categoryId":1,"subcategoryId":2}`, "date"},
+		{"bad date", `{"date":"04-03-2026","amount":10}`, "date"},
+		{"missing amount", `{"date":"2026-03-04"}`, "amount"},
+		{"three decimals", `{"date":"2026-03-04","amount":10.123}`, "amount"},
+		{"exponent", `{"date":"2026-03-04","amount":1e3}`, "amount"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := do(t, newRouter(&fakeExpenses{}), "POST", "/api/v1/expenses", tc.body)
+			if rec.Code != 400 {
+				t.Fatalf("status %d", rec.Code)
+			}
+			var b errorBody
+			_ = json.Unmarshal(rec.Body.Bytes(), &b)
+			if _, ok := b.Error.Fields[tc.field]; !ok || b.Error.Code != "VALIDATION_ERROR" {
+				t.Errorf("want field %q in %+v", tc.field, b)
+			}
+		})
+	}
+}
+
+func TestInvalidJSON(t *testing.T) {
+	if rec := do(t, newRouter(&fakeExpenses{}), "POST", "/api/v1/expenses", `{`); rec.Code != 400 {
+		t.Errorf("status %d", rec.Code)
+	}
+}
+
+func TestErrorMapping(t *testing.T) {
+	tests := []struct {
+		err  error
+		want int
+	}{{domain.ErrNotFound, 404}, {domain.ErrConflict, 409}, {context.Canceled, 500}}
+	for _, tc := range tests {
+		rec := do(t, newRouter(&fakeExpenses{err: tc.err}), "GET", "/api/v1/expenses/3", "")
+		if rec.Code != tc.want {
+			t.Errorf("%v: got %d want %d", tc.err, rec.Code, tc.want)
+		}
+	}
+	if rec := do(t, newRouter(&fakeExpenses{}), "GET", "/api/v1/expenses/abc", ""); rec.Code != 400 {
+		t.Errorf("bad id: %d", rec.Code)
+	}
+}
+
+func TestDelete(t *testing.T) {
+	if rec := do(t, newRouter(&fakeExpenses{}), "DELETE", "/api/v1/expenses/3", ""); rec.Code != 204 {
+		t.Errorf("status %d", rec.Code)
+	}
+}
+
+func TestListParsesFiltersAndPaginates(t *testing.T) {
+	f := &fakeExpenses{}
+	rec := do(t, newRouter(f), "GET",
+		"/api/v1/expenses?categoryId=2&subcategoryId=5&dateFrom=2026-01-01&dateTo=2026-01-31&page=2&pageSize=10&paymentMethod=NONE&sort=amount_asc", "")
+	if rec.Code != 200 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if *f.filter.CategoryID != 2 || *f.filter.SubcategoryID != 5 || f.filter.Page != 2 || f.filter.PageSize != 10 ||
+		f.filter.DateFrom.Format(dateLayout) != "2026-01-01" || f.filter.DateTo.Format(dateLayout) != "2026-01-31" ||
+		*f.filter.PaymentMethod != "NONE" || f.filter.Sort != "amount_asc" {
+		t.Errorf("filter not parsed: %+v", f.filter)
+	}
+	var resp expenseListResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if resp.TotalItems != 45 || resp.TotalPages != 5 || resp.Page != 2 || resp.PageSize != 10 {
+		t.Errorf("bad pagination: %+v", resp)
+	}
+	if !strings.Contains(rec.Body.String(), `"totalAmount":1234.56`) {
+		t.Errorf("bad total amount: %s", rec.Body)
+	}
+}
+
+func TestListBadParams(t *testing.T) {
+	for _, q := range []string{"page=0", "pageSize=x", "categoryId=-1", "dateFrom=nope", "dateTo=2026-13-01"} {
+		if rec := do(t, newRouter(&fakeExpenses{}), "GET", "/api/v1/expenses?"+q, ""); rec.Code != 400 {
+			t.Errorf("%s: status %d", q, rec.Code)
+		}
+	}
+}
+
+func TestParseRupees(t *testing.T) {
+	ok := map[string]int64{"0": 0, "1": 100, "1.5": 150, "450.50": 45050, "0.07": 7, "100000": 10000000}
+	for in, want := range ok {
+		got, err := parseRupees(in)
+		if err != nil || got != want {
+			t.Errorf("%s => %d, %v (want %d)", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "abc", "1.234", "1e2", ".5", "1."} {
+		if _, err := parseRupees(in); err == nil {
+			t.Errorf("%q should fail", in)
+		}
+	}
+}
+
+func TestReadyAndHealth(t *testing.T) {
+	r := newRouter(&fakeExpenses{})
+	if rec := do(t, r, "GET", "/healthz", ""); rec.Code != 200 {
+		t.Errorf("healthz %d", rec.Code)
+	}
+	if rec := do(t, r, "GET", "/readyz", ""); rec.Code != 503 {
+		t.Errorf("readyz %d", rec.Code)
+	}
+}
+
+func TestCORS(t *testing.T) {
+	r := NewRouter(Deps{Expenses: &fakeExpenses{}, Categories: fakeCats{}, AllowedOrigins: []string{"http://localhost:5173"}})
+	req := httptest.NewRequest("OPTIONS", "/api/v1/expenses", nil)
+	req.Header.Set("Origin", "http://localhost:5173")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != 204 || rec.Header().Get("Access-Control-Allow-Origin") != "http://localhost:5173" {
+		t.Errorf("cors preflight failed: %d %v", rec.Code, rec.Header())
+	}
+	req.Header.Set("Origin", "http://evil.example")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Error("unexpected CORS header for unknown origin")
+	}
+}
+
+func TestCategoriesPaymentMethods(t *testing.T) {
+	r := newRouter(&fakeExpenses{})
+	if rec := do(t, r, "GET", "/api/v1/categories", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), "Food") {
+		t.Errorf("categories: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, r, "GET", "/api/v1/payment-methods", ""); !strings.Contains(rec.Body.String(), "UPI") {
+		t.Errorf("payment methods: %s", rec.Body)
+	}
+}

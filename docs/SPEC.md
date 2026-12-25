@@ -1,0 +1,154 @@
+# Moneyball – Personal Expense Tracker: Specification
+
+Status: **Implemented v1**
+
+## 1. Goals
+A small, single-user web app to record and review personal expenses in INR.
+- CRUD for expense entries.
+- Paginated, filterable listing.
+- Colourful, neat UI with a list page and an add/edit page.
+- Runs locally against a local Postgres; later deployable to Kubernetes.
+
+## 2. Repository layout (monorepo)
+```
+moneyball/
+├── backend/            # Go service
+│   ├── cmd/server/     # main.go
+│   ├── internal/
+│   │   ├── config/     # config loading
+│   │   ├── domain/     # models + interfaces (repository, service)
+│   │   ├── repository/ # postgres implementations
+│   │   ├── service/    # business logic / validation
+│   │   ├── handler/    # HTTP handlers + router
+│   │   └── db/         # connection, migrations runner
+│   ├── migrations/     # SQL migrations (embedded, built-in runner)
+│   ├── config/
+│   │   ├── config.yaml        # default / deployable config
+│   │   ├── config.local.yaml  # local dev (DB: moneyball)
+│   │   └── config.test.yaml   # integration tests (DB: moneyball_test)
+│   └── Dockerfile
+├── ui/                 # React + Vite + TypeScript frontend
+│   └── Dockerfile      # nginx serving static build
+├── deploy/k8s/         # Deployment, Service, ConfigMap, Secret, Ingress manifests
+├── docs/SPEC.md
+├── docker-compose.yml  # optional: local postgres only
+└── README.md
+```
+
+## 3. Tech choices
+| Concern | Choice |
+|---|---|
+| Backend | Go 1.22+, `net/http` + `chi` router, `pgx/v5` pool |
+| DB | PostgreSQL 14+ |
+| Migrations | Embedded SQL files applied on startup by a small built-in runner (`schema_migrations` table, advisory lock for multiple replicas) |
+| Config | YAML file via `viper`/`yaml.v3`; env var overrides (e.g. `MONEYBALL_DB_PASSWORD`) for k8s Secrets |
+| Frontend | React 18 + Vite + TypeScript, React Router, plain CSS (custom, colourful theme) |
+| Tests | `testing` + `testify`; mocks via hand-written fakes; integration via real Postgres (separate test DB) |
+
+## 4. Data model
+**categories**: `id BIGSERIAL PK`, `name TEXT UNIQUE NOT NULL`, `color TEXT` (hex, for UI chips), `created_at`
+**subcategories**: `id BIGSERIAL PK`, `category_id FK -> categories ON DELETE RESTRICT`, `name TEXT NOT NULL`, `UNIQUE(category_id, name)`
+**expenses**:
+- `id BIGSERIAL PK` (UUID is an alternative; see questions)
+- `expense_date DATE NOT NULL`
+- `payment_method TEXT NULL` – **optional**; when present it must be one of `UPI`, `CREDIT_CARD`, `DEBIT_CARD`, `CASH`, `NET_BANKING`, `WALLET`, `OTHER` (CHECK allows NULL). Empty string from clients is normalised to NULL.
+- `amount_paise BIGINT NOT NULL CHECK (amount_paise > 0)` – stored in paise to avoid float errors; API exposes rupees as a decimal string/number with max 2 decimals
+- `category_id FK NOT NULL`, `subcategory_id FK NOT NULL` (subcategory must belong to category – enforced via composite FK or service validation)
+- `description TEXT` (optional note)
+- `created_at`, `updated_at TIMESTAMPTZ`
+- Indexes: `(expense_date)`, `(category_id)`, `(subcategory_id)`
+
+Seed data: a default set of categories/subcategories (Food → Groceries/Dining/Snacks; Transport → Fuel/Cab/Public; Bills → Electricity/Internet/Phone; Shopping; Health; Entertainment; etc.).
+
+## 5. API (JSON, prefix `/api/v1`)
+Errors: `{ "error": { "code": "VALIDATION_ERROR", "message": "...", "fields": {...} } }` with proper 400/404/409/500 codes.
+
+### Expenses
+| Method | Path | Description |
+|---|---|---|
+| POST | `/expenses` | Create |
+| GET | `/expenses/{id}` | Read one |
+| PUT | `/expenses/{id}` | Full update |
+| DELETE | `/expenses/{id}` | Delete (204) |
+| GET | `/expenses` | Paginated list with filters |
+
+Expense JSON:
+```json
+{ "id": 1, "date": "2026-12-20", "paymentMethod": "UPI" /* or null */, "amount": 450.50,
+  "category": {"id": 1, "name": "Food"}, "subcategory": {"id": 3, "name": "Dining"},
+  "description": "Dinner", "createdAt": "...", "updatedAt": "..." }
+```
+**Required fields:** `date`, `amount`, `categoryId`, `subcategoryId`. `paymentMethod` and `description` are optional.
+Create/update request uses `categoryId` and `subcategoryId`.
+
+List query params:
+- `page` (default 1), `pageSize` (default 20, max 100)
+- `categoryId`, `subcategoryId`, `dateFrom`, `dateTo` (inclusive, `YYYY-MM-DD`), `paymentMethod` (extra; `paymentMethod=NONE` matches entries with no payment method)
+- `sort` (default `date_desc`; also `date_asc`, `amount_desc`, `amount_asc`)
+
+List response:
+```json
+{ "items": [...], "page": 1, "pageSize": 20, "totalItems": 134, "totalPages": 7, "totalAmount": 56230.75 }
+```
+(`totalAmount` = sum over the filtered set, useful for the UI summary.)
+
+### Reference data
+| Method | Path | Description |
+|---|---|---|
+| GET | `/categories` | Categories with nested subcategories |
+| POST/PUT/DELETE | `/categories`, `/categories/{id}` | Manage categories |
+| POST/PUT/DELETE | `/categories/{id}/subcategories`, `/subcategories/{id}` | Manage subcategories |
+| GET | `/payment-methods` | List of allowed payment methods |
+| GET | `/healthz`, `/readyz` | Liveness / readiness (k8s probes; readyz pings DB) |
+
+Deleting a category/subcategory that is referenced by expenses returns 409.
+
+## 6. Backend design
+Layered with interfaces for testability:
+- `ExpenseRepository`, `CategoryRepository` (domain interfaces) → `postgres` implementations.
+- `ExpenseService`, `CategoryService` interfaces → implementations holding validation/business rules, depending only on repository interfaces.
+- Handlers depend on service interfaces.
+- `Clock` interface for time-dependent logic (e.g. rejecting future dates, if desired).
+- Graceful shutdown, structured logging (`slog`), request-ID + recover middleware, CORS configurable.
+
+## 7. Configuration
+`backend/config/config.yaml`:
+```yaml
+server: { port: 8080, readTimeout: 10s, writeTimeout: 10s, allowedOrigins: ["http://localhost:5173"] }
+database: { host: localhost, port: 5432, user: moneyball, password: "", name: moneyball, sslmode: disable, maxConns: 10 }
+log: { level: info }
+```
+- Config file path via `--config` flag or `MONEYBALL_CONFIG`; env vars override any value (`MONEYBALL_DATABASE_PASSWORD`).
+- `config.local.yaml` is the local-testing copy (local DB, separate `moneyball_test` DB for integration tests).
+- In k8s: ConfigMap mounts the YAML, Secret supplies the DB password via env.
+
+## 8. UI
+Colourful but tidy: vibrant gradient header, card-based layout, coloured category chips (colour from category), payment-method badges (shown as a muted "—" when not set), responsive.
+- **List page (`/`)**: table/cards of expenses (date, category chip, subcategory, payment badge, amount ₹ in Indian grouping e.g. ₹1,23,456.00). Filter bar: category, subcategory (dependent on category), date range; summary of filtered total; pagination controls; "Add expense" button. **Clicking a row opens `/expenses/:id/edit`.**
+- **Add page (`/expenses/new`) / Edit page (`/expenses/:id/edit`)**: same form – date, amount, category and subcategory (filtered by category) are required; payment method ("Not specified" option) and description are optional. Edit page also has Delete (with confirm). Inline validation, toast on success, returns to list preserving filters.
+- Category/subcategory management UI is **out of scope for v1** unless requested (managed via API/seed) – see questions.
+
+## 9. Testing
+- **Unit tests**: service layer with fake repositories; handler tests with `httptest` and fake services; validation, pagination maths, filter parsing.
+- **Integration tests**: build tag `integration`; run against the real Postgres test DB (from `config.local.yaml`), apply migrations, truncate between tests, exercise all APIs end-to-end through the HTTP router (CRUD, pagination, each filter and combinations, 404/400/409 cases).
+- Frontend: a few component/unit tests with Vitest + Testing Library (form validation, list rendering).
+- `make test`, `make test-integration`.
+
+## 10. Local development
+- `make db-up` (docker-compose Postgres) **or** use an existing local Postgres; `make migrate`, `make run-backend`, `make run-ui`.
+- UI dev server proxies `/api` to `localhost:8080`.
+
+## 11. Deployment (Kubernetes) – readiness only for v1
+- Multi-stage Dockerfiles for backend (distroless) and UI (nginx).
+- Manifests under `deploy/k8s/`: Deployments, Services, ConfigMap, Secret template, Ingress (UI at `/`, API at `/api`), probes on `/healthz` `/readyz`.
+- Postgres in k8s is assumed external/managed or provided separately; DB settings come from ConfigMap/Secret.
+
+## 12. Non-goals (v1)
+Authentication/multi-user, recurring expenses, budgets, charts/reports, multi-currency, receipts upload, CSV import/export.
+
+## 13. Decisions (resolved questions)
+- Frontend: React + Vite + TypeScript.
+- Categories/subcategories: seeded in DB and managed via API only; no management UI in v1.
+- Auth: none (single user); protect at ingress/network level when deployed.
+- Postgres: docker-compose provided as an optional convenience; a locally installed Postgres works via config.
+- Remaining defaults (BIGSERIAL ids, amounts stored in paise, `chi` + `pgx`, built-in migration runner) stand unless changed.

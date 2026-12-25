@@ -1,0 +1,431 @@
+//go:build integration
+
+// Package integration exercises the HTTP API against a real PostgreSQL database
+// configured in config/config.test.yaml (database name must end with "_test").
+package integration
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"moneyball/backend/internal/config"
+	"moneyball/backend/internal/db"
+	"moneyball/backend/internal/handler"
+	"moneyball/backend/internal/repository"
+	"moneyball/backend/internal/service"
+	"moneyball/backend/migrations"
+)
+
+var (
+	pool   *pgxpool.Pool
+	server *httptest.Server
+)
+
+func TestMain(m *testing.M) {
+	path := os.Getenv("MONEYBALL_TEST_CONFIG")
+	if path == "" {
+		path = "../config/config.test.yaml"
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if !strings.HasSuffix(cfg.Database.Name, "_test") {
+		fmt.Fprintf(os.Stderr, "refusing to run: database %q does not end in _test\n", cfg.Database.Name)
+		os.Exit(1)
+	}
+	ctx := context.Background()
+	pool, err = db.Connect(ctx, cfg.Database)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "connect:", err)
+		os.Exit(1)
+	}
+	if err := db.Migrate(ctx, pool, migrations.FS); err != nil {
+		fmt.Fprintln(os.Stderr, "migrate:", err)
+		os.Exit(1)
+	}
+	cats := repository.NewCategoryRepo(pool)
+	server = httptest.NewServer(handler.NewRouter(handler.Deps{
+		Expenses:   service.NewExpenseService(repository.NewExpenseRepo(pool), cats),
+		Categories: service.NewCategoryService(cats),
+		Pinger:     pool,
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}))
+	code := m.Run()
+	server.Close()
+	pool.Close()
+	os.Exit(code)
+}
+
+// reset empties all tables so every test starts from a clean slate.
+func reset(t *testing.T) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(),
+		`TRUNCATE expenses, subcategories, categories RESTART IDENTITY CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type resp struct {
+	Status int
+	Body   map[string]any
+	Raw    []byte
+}
+
+func call(t *testing.T, method, path string, body any) resp {
+	t.Helper()
+	var rdr io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rdr = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, server.URL+path, rdr)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(res.Body)
+	r := resp{Status: res.StatusCode, Raw: raw}
+	_ = json.Unmarshal(raw, &r.Body)
+	return r
+}
+
+func id(v any) int64 { return int64(v.(float64)) }
+
+type fixture struct{ food, transport, dining, groceries, fuel int64 }
+
+func seed(t *testing.T) fixture {
+	t.Helper()
+	reset(t)
+	mk := func(name string) int64 {
+		r := call(t, "POST", "/api/v1/categories", map[string]any{"name": name})
+		if r.Status != 201 {
+			t.Fatalf("create category %s: %d %s", name, r.Status, r.Raw)
+		}
+		return id(r.Body["id"])
+	}
+	sub := func(cat int64, name string) int64 {
+		r := call(t, "POST", fmt.Sprintf("/api/v1/categories/%d/subcategories", cat), map[string]any{"name": name})
+		if r.Status != 201 {
+			t.Fatalf("create sub %s: %d %s", name, r.Status, r.Raw)
+		}
+		return id(r.Body["id"])
+	}
+	f := fixture{food: mk("Food"), transport: mk("Transport")}
+	f.dining = sub(f.food, "Dining")
+	f.groceries = sub(f.food, "Groceries")
+	f.fuel = sub(f.transport, "Fuel")
+	return f
+}
+
+func addExpense(t *testing.T, cat, sub int64, date string, amount any, pm any) int64 {
+	t.Helper()
+	body := map[string]any{"date": date, "amount": amount, "categoryId": cat, "subcategoryId": sub}
+	if pm != nil {
+		body["paymentMethod"] = pm
+	}
+	r := call(t, "POST", "/api/v1/expenses", body)
+	if r.Status != 201 {
+		t.Fatalf("create expense: %d %s", r.Status, r.Raw)
+	}
+	return id(r.Body["id"])
+}
+
+func TestHealthAndReady(t *testing.T) {
+	if r := call(t, "GET", "/healthz", nil); r.Status != 200 {
+		t.Errorf("healthz %d", r.Status)
+	}
+	if r := call(t, "GET", "/readyz", nil); r.Status != 200 {
+		t.Errorf("readyz %d", r.Status)
+	}
+}
+
+func TestExpenseCRUD(t *testing.T) {
+	f := seed(t)
+
+	// create with all fields
+	r := call(t, "POST", "/api/v1/expenses", map[string]any{
+		"date": "2026-03-04", "paymentMethod": "UPI", "amount": 450.5,
+		"categoryId": f.food, "subcategoryId": f.dining, "description": "Dinner",
+	})
+	if r.Status != 201 {
+		t.Fatalf("create: %d %s", r.Status, r.Raw)
+	}
+	eid := id(r.Body["id"])
+	if r.Body["amount"].(float64) != 450.5 || r.Body["paymentMethod"] != "UPI" || r.Body["date"] != "2026-03-04" {
+		t.Errorf("unexpected body: %s", r.Raw)
+	}
+	if r.Body["category"].(map[string]any)["name"] != "Food" || r.Body["subcategory"].(map[string]any)["name"] != "Dining" {
+		t.Errorf("nested refs missing: %s", r.Raw)
+	}
+
+	// read
+	r = call(t, "GET", fmt.Sprintf("/api/v1/expenses/%d", eid), nil)
+	if r.Status != 200 || r.Body["description"] != "Dinner" {
+		t.Errorf("get: %d %s", r.Status, r.Raw)
+	}
+
+	// update: change category, drop payment method
+	r = call(t, "PUT", fmt.Sprintf("/api/v1/expenses/%d", eid), map[string]any{
+		"date": "2026-03-05", "paymentMethod": nil, "amount": "1200.00",
+		"categoryId": f.transport, "subcategoryId": f.fuel,
+	})
+	if r.Status != 200 {
+		t.Fatalf("update: %d %s", r.Status, r.Raw)
+	}
+	if r.Body["paymentMethod"] != nil || r.Body["amount"].(float64) != 1200 || r.Body["category"].(map[string]any)["name"] != "Transport" {
+		t.Errorf("update not applied: %s", r.Raw)
+	}
+
+	// delete
+	if r = call(t, "DELETE", fmt.Sprintf("/api/v1/expenses/%d", eid), nil); r.Status != 204 {
+		t.Errorf("delete: %d", r.Status)
+	}
+	if r = call(t, "GET", fmt.Sprintf("/api/v1/expenses/%d", eid), nil); r.Status != 404 {
+		t.Errorf("get after delete: %d", r.Status)
+	}
+	if r = call(t, "DELETE", fmt.Sprintf("/api/v1/expenses/%d", eid), nil); r.Status != 404 {
+		t.Errorf("double delete: %d", r.Status)
+	}
+	if r = call(t, "PUT", fmt.Sprintf("/api/v1/expenses/%d", eid), map[string]any{
+		"date": "2026-03-05", "amount": 1, "categoryId": f.food, "subcategoryId": f.dining}); r.Status != 404 {
+		t.Errorf("update missing: %d", r.Status)
+	}
+}
+
+func TestOnlyRequiredFields(t *testing.T) {
+	f := seed(t)
+	eid := addExpense(t, f.food, f.groceries, "2026-01-01", 99.99, nil)
+	r := call(t, "GET", fmt.Sprintf("/api/v1/expenses/%d", eid), nil)
+	if r.Body["paymentMethod"] != nil || r.Body["description"] != "" || r.Body["amount"].(float64) != 99.99 {
+		t.Errorf("unexpected: %s", r.Raw)
+	}
+	// blank payment method is accepted and stored as null
+	body := map[string]any{"date": "2026-01-01", "amount": 5, "categoryId": f.food, "subcategoryId": f.groceries, "paymentMethod": ""}
+	r = call(t, "POST", "/api/v1/expenses", body)
+	if r.Status != 201 || r.Body["paymentMethod"] != nil {
+		t.Errorf("blank payment method: %d %s", r.Status, r.Raw)
+	}
+}
+
+func TestExpenseValidation(t *testing.T) {
+	f := seed(t)
+	valid := func() map[string]any {
+		return map[string]any{"date": "2026-01-01", "amount": 10, "categoryId": f.food, "subcategoryId": f.dining}
+	}
+	tests := []struct {
+		name  string
+		mod   func(map[string]any)
+		field string
+	}{
+		{"missing date", func(m map[string]any) { delete(m, "date") }, "date"},
+		{"missing amount", func(m map[string]any) { delete(m, "amount") }, "amount"},
+		{"zero amount", func(m map[string]any) { m["amount"] = 0 }, "amount"},
+		{"negative amount", func(m map[string]any) { m["amount"] = -3 }, "amount"},
+		{"bad payment method", func(m map[string]any) { m["paymentMethod"] = "CHEQUE" }, "paymentMethod"},
+		{"missing category", func(m map[string]any) { delete(m, "categoryId") }, "categoryId"},
+		{"missing subcategory", func(m map[string]any) { delete(m, "subcategoryId") }, "subcategoryId"},
+		{"unknown subcategory", func(m map[string]any) { m["subcategoryId"] = 99999 }, "subcategoryId"},
+		{"subcategory of different category", func(m map[string]any) { m["subcategoryId"] = f.fuel }, "subcategoryId"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := valid()
+			tc.mod(m)
+			r := call(t, "POST", "/api/v1/expenses", m)
+			if r.Status != 400 {
+				t.Fatalf("status %d: %s", r.Status, r.Raw)
+			}
+			fields := r.Body["error"].(map[string]any)["fields"].(map[string]any)
+			if _, ok := fields[tc.field]; !ok {
+				t.Errorf("expected field %q in %s", tc.field, r.Raw)
+			}
+		})
+	}
+}
+
+func TestListPaginationAndFilters(t *testing.T) {
+	f := seed(t)
+	// 25 food/dining expenses, one per day in Jan, UPI; 5 transport/fuel in Feb w/o payment method; 2 food/groceries in Mar CASH
+	for d := 1; d <= 25; d++ {
+		addExpense(t, f.food, f.dining, fmt.Sprintf("2026-01-%02d", d), 100, "UPI")
+	}
+	for d := 1; d <= 5; d++ {
+		addExpense(t, f.transport, f.fuel, fmt.Sprintf("2026-02-%02d", d), 50.25, nil)
+	}
+	addExpense(t, f.food, f.groceries, "2026-03-10", 1000, "CASH")
+	addExpense(t, f.food, f.groceries, "2026-03-20", 2000, "CASH")
+
+	list := func(q string) map[string]any {
+		t.Helper()
+		r := call(t, "GET", "/api/v1/expenses?"+q, nil)
+		if r.Status != 200 {
+			t.Fatalf("list %q: %d %s", q, r.Status, r.Raw)
+		}
+		return r.Body
+	}
+	items := func(b map[string]any) []any { return b["items"].([]any) }
+
+	// default pagination
+	b := list("")
+	if len(items(b)) != 20 || b["totalItems"].(float64) != 32 || b["totalPages"].(float64) != 2 || b["page"].(float64) != 1 || b["pageSize"].(float64) != 20 {
+		t.Errorf("default page wrong: %v", b)
+	}
+	if items(b)[0].(map[string]any)["date"] != "2026-03-20" {
+		t.Errorf("default sort should be newest first: %v", items(b)[0])
+	}
+	if want := 25*100 + 5*50.25 + 3000; b["totalAmount"].(float64) != want {
+		t.Errorf("totalAmount %v want %v", b["totalAmount"], want)
+	}
+	// second page and page beyond end
+	if b = list("page=2"); len(items(b)) != 12 {
+		t.Errorf("page 2 size %d", len(items(b)))
+	}
+	if b = list("page=9"); len(items(b)) != 0 || b["totalItems"].(float64) != 32 {
+		t.Errorf("page beyond end: %v", b)
+	}
+	if b = list("pageSize=10&page=4"); len(items(b)) != 2 || b["totalPages"].(float64) != 4 {
+		t.Errorf("pageSize=10 page=4: %v", b)
+	}
+	// pageSize cap
+	if b = list("pageSize=1000"); b["pageSize"].(float64) != 100 {
+		t.Errorf("page size not capped: %v", b["pageSize"])
+	}
+
+	// filters
+	if b = list(fmt.Sprintf("categoryId=%d", f.transport)); b["totalItems"].(float64) != 5 {
+		t.Errorf("category filter: %v", b["totalItems"])
+	}
+	if b = list(fmt.Sprintf("subcategoryId=%d", f.groceries)); b["totalItems"].(float64) != 2 || b["totalAmount"].(float64) != 3000 {
+		t.Errorf("subcategory filter: %v", b)
+	}
+	if b = list(fmt.Sprintf("categoryId=%d", f.food)); b["totalItems"].(float64) != 27 {
+		t.Errorf("food filter: %v", b["totalItems"])
+	}
+	if b = list("dateFrom=2026-01-10&dateTo=2026-01-12"); b["totalItems"].(float64) != 3 {
+		t.Errorf("inclusive date range: %v", b["totalItems"])
+	}
+	if b = list("dateFrom=2026-03-01"); b["totalItems"].(float64) != 2 {
+		t.Errorf("dateFrom only: %v", b["totalItems"])
+	}
+	if b = list("dateTo=2026-01-05"); b["totalItems"].(float64) != 5 {
+		t.Errorf("dateTo only: %v", b["totalItems"])
+	}
+	if b = list(fmt.Sprintf("categoryId=%d&dateFrom=2026-01-20&dateTo=2026-03-15", f.food)); b["totalItems"].(float64) != 7 {
+		t.Errorf("combined filters: %v", b["totalItems"]) // 6 dining (20-25) + 1 groceries (Mar 10)
+	}
+	if b = list("paymentMethod=CASH"); b["totalItems"].(float64) != 2 {
+		t.Errorf("payment filter: %v", b["totalItems"])
+	}
+	if b = list("paymentMethod=NONE"); b["totalItems"].(float64) != 5 {
+		t.Errorf("payment NONE filter: %v", b["totalItems"])
+	}
+	if b = list("categoryId=424242"); b["totalItems"].(float64) != 0 || len(items(b)) != 0 {
+		t.Errorf("no results: %v", b)
+	}
+
+	// sorting
+	b = list("sort=amount_desc&pageSize=1")
+	if items(b)[0].(map[string]any)["amount"].(float64) != 2000 {
+		t.Errorf("amount_desc: %v", items(b)[0])
+	}
+	b = list("sort=date_asc&pageSize=1")
+	if items(b)[0].(map[string]any)["date"] != "2026-01-01" {
+		t.Errorf("date_asc: %v", items(b)[0])
+	}
+
+	// invalid params
+	for _, q := range []string{"page=0", "pageSize=abc", "dateFrom=bad", "sort=nope", "dateFrom=2026-02-01&dateTo=2026-01-01", "paymentMethod=XYZ", "categoryId=x"} {
+		if r := call(t, "GET", "/api/v1/expenses?"+q, nil); r.Status != 400 {
+			t.Errorf("%s: status %d", q, r.Status)
+		}
+	}
+}
+
+func TestCategoriesAndConflicts(t *testing.T) {
+	f := seed(t)
+
+	r := call(t, "GET", "/api/v1/categories", nil)
+	var cats []any
+	_ = json.Unmarshal(r.Raw, &cats)
+	if len(cats) != 2 {
+		t.Fatalf("categories: %s", r.Raw)
+	}
+	food := cats[0].(map[string]any)
+	if food["name"] != "Food" || len(food["subcategories"].([]any)) != 2 {
+		t.Errorf("nested subcategories: %s", r.Raw)
+	}
+
+	// duplicate names -> 409
+	if r = call(t, "POST", "/api/v1/categories", map[string]any{"name": "Food"}); r.Status != 409 {
+		t.Errorf("duplicate category: %d", r.Status)
+	}
+	if r = call(t, "POST", fmt.Sprintf("/api/v1/categories/%d/subcategories", f.food), map[string]any{"name": "Dining"}); r.Status != 409 {
+		t.Errorf("duplicate subcategory: %d", r.Status)
+	}
+	// same subcategory name under another category is fine
+	if r = call(t, "POST", fmt.Sprintf("/api/v1/categories/%d/subcategories", f.transport), map[string]any{"name": "Dining"}); r.Status != 201 {
+		t.Errorf("same name other category: %d", r.Status)
+	}
+	// validation / not found
+	if r = call(t, "POST", "/api/v1/categories", map[string]any{"name": ""}); r.Status != 400 {
+		t.Errorf("blank name: %d", r.Status)
+	}
+	if r = call(t, "POST", "/api/v1/categories", map[string]any{"name": "X", "color": "red"}); r.Status != 400 {
+		t.Errorf("bad colour: %d", r.Status)
+	}
+	if r = call(t, "POST", "/api/v1/categories/9999/subcategories", map[string]any{"name": "Y"}); r.Status != 404 {
+		t.Errorf("sub under missing category: %d", r.Status)
+	}
+
+	// update
+	if r = call(t, "PUT", fmt.Sprintf("/api/v1/categories/%d", f.food), map[string]any{"name": "Food & Drink", "color": "#ff0000"}); r.Status != 200 || r.Body["name"] != "Food & Drink" {
+		t.Errorf("update category: %d %s", r.Status, r.Raw)
+	}
+	if r = call(t, "PUT", fmt.Sprintf("/api/v1/subcategories/%d", f.dining), map[string]any{"name": "Restaurants"}); r.Status != 200 || r.Body["name"] != "Restaurants" {
+		t.Errorf("update subcategory: %d %s", r.Status, r.Raw)
+	}
+	if r = call(t, "PUT", "/api/v1/categories/9999", map[string]any{"name": "Z"}); r.Status != 404 {
+		t.Errorf("update missing category: %d", r.Status)
+	}
+
+	// referenced rows cannot be deleted
+	addExpense(t, f.food, f.dining, "2026-01-01", 10, nil)
+	if r = call(t, "DELETE", fmt.Sprintf("/api/v1/subcategories/%d", f.dining), nil); r.Status != 409 {
+		t.Errorf("delete used subcategory: %d", r.Status)
+	}
+	if r = call(t, "DELETE", fmt.Sprintf("/api/v1/categories/%d", f.food), nil); r.Status != 409 {
+		t.Errorf("delete used category: %d", r.Status)
+	}
+	// unused ones can be
+	if r = call(t, "DELETE", fmt.Sprintf("/api/v1/subcategories/%d", f.fuel), nil); r.Status != 204 {
+		t.Errorf("delete unused subcategory: %d", r.Status)
+	}
+	if r = call(t, "DELETE", fmt.Sprintf("/api/v1/categories/%d", f.transport), nil); r.Status != 409 {
+		t.Errorf("category with remaining subcategory should conflict: %d", r.Status) // the 'Dining' sub created above
+	}
+	if r = call(t, "DELETE", "/api/v1/subcategories/9999", nil); r.Status != 404 {
+		t.Errorf("delete missing sub: %d", r.Status)
+	}
+}
+
+func TestPaymentMethods(t *testing.T) {
+	r := call(t, "GET", "/api/v1/payment-methods", nil)
+	if r.Status != 200 || !bytes.Contains(r.Raw, []byte("CREDIT_CARD")) {
+		t.Errorf("%d %s", r.Status, r.Raw)
+	}
+}

@@ -1,0 +1,16 @@
+# Local development configuration (local Postgres).
+server:
+  port: 8080
+  readTimeout: 10s
+  writeTimeout: 10s
+  allowedOrigins: ["http://localhost:5173"]
+database:
+  host: localhost
+  port: 5432
+  user: moneyball
+  password: moneyball
+  name: moneyball
+  sslmode: disable
+  maxConns: 10
+log:
+  level: debug

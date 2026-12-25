@@ -1,0 +1,154 @@
+package repository
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"moneyball/backend/internal/domain"
+)
+
+type ExpenseRepo struct{ pool *pgxpool.Pool }
+
+func NewExpenseRepo(pool *pgxpool.Pool) *ExpenseRepo { return &ExpenseRepo{pool: pool} }
+
+var _ domain.ExpenseRepository = (*ExpenseRepo)(nil)
+
+const selectExpense = `
+SELECT e.id, e.expense_date, e.payment_method, e.amount_paise,
+       c.id, c.name, c.color, s.id, s.name,
+       e.description, e.created_at, e.updated_at
+FROM expenses e
+JOIN categories c    ON c.id = e.category_id
+JOIN subcategories s ON s.id = e.subcategory_id`
+
+func scanExpense(row pgx.Row) (*domain.Expense, error) {
+	var e domain.Expense
+	err := row.Scan(&e.ID, &e.Date, &e.PaymentMethod, &e.AmountPaise,
+		&e.Category.ID, &e.Category.Name, &e.Category.Color, &e.Subcategory.ID, &e.Subcategory.Name,
+		&e.Description, &e.CreatedAt, &e.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &e, nil
+}
+
+func (r *ExpenseRepo) Create(ctx context.Context, in domain.ExpenseInput) (*domain.Expense, error) {
+	var id int64
+	err := r.pool.QueryRow(ctx, `
+INSERT INTO expenses (expense_date, payment_method, amount_paise, category_id, subcategory_id, description)
+VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+		in.Date, in.PaymentMethod, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description).Scan(&id)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return r.Get(ctx, id)
+}
+
+func (r *ExpenseRepo) Get(ctx context.Context, id int64) (*domain.Expense, error) {
+	e, err := scanExpense(r.pool.QueryRow(ctx, selectExpense+" WHERE e.id = $1", id))
+	return e, mapErr(err)
+}
+
+func (r *ExpenseRepo) Update(ctx context.Context, id int64, in domain.ExpenseInput) (*domain.Expense, error) {
+	tag, err := r.pool.Exec(ctx, `
+UPDATE expenses SET expense_date=$2, payment_method=$3, amount_paise=$4,
+       category_id=$5, subcategory_id=$6, description=$7, updated_at=now()
+WHERE id=$1`,
+		id, in.Date, in.PaymentMethod, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, domain.ErrNotFound
+	}
+	return r.Get(ctx, id)
+}
+
+func (r *ExpenseRepo) Delete(ctx context.Context, id int64) error {
+	tag, err := r.pool.Exec(ctx, `DELETE FROM expenses WHERE id=$1`, id)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+// buildWhere turns a filter into a WHERE clause and positional args.
+func buildWhere(f domain.ExpenseFilter) (string, []any) {
+	var conds []string
+	var args []any
+	add := func(cond string, v any) {
+		args = append(args, v)
+		conds = append(conds, fmt.Sprintf(cond, len(args)))
+	}
+	if f.CategoryID != nil {
+		add("e.category_id = $%d", *f.CategoryID)
+	}
+	if f.SubcategoryID != nil {
+		add("e.subcategory_id = $%d", *f.SubcategoryID)
+	}
+	if f.DateFrom != nil {
+		add("e.expense_date >= $%d", *f.DateFrom)
+	}
+	if f.DateTo != nil {
+		add("e.expense_date <= $%d", *f.DateTo)
+	}
+	if f.PaymentMethod != nil {
+		if *f.PaymentMethod == domain.PaymentMethodNone {
+			conds = append(conds, "e.payment_method IS NULL")
+		} else {
+			add("e.payment_method = $%d", *f.PaymentMethod)
+		}
+	}
+	if len(conds) == 0 {
+		return "", args
+	}
+	return " WHERE " + strings.Join(conds, " AND "), args
+}
+
+func orderBy(sort string) string {
+	switch sort {
+	case domain.SortDateAsc:
+		return "e.expense_date ASC, e.id ASC"
+	case domain.SortAmountDesc:
+		return "e.amount_paise DESC, e.id DESC"
+	case domain.SortAmountAsc:
+		return "e.amount_paise ASC, e.id ASC"
+	default:
+		return "e.expense_date DESC, e.id DESC"
+	}
+}
+
+func (r *ExpenseRepo) List(ctx context.Context, f domain.ExpenseFilter) (*domain.ExpensePage, error) {
+	where, args := buildWhere(f)
+	page := &domain.ExpensePage{Items: []domain.Expense{}}
+
+	if err := r.pool.QueryRow(ctx,
+		"SELECT COUNT(*), COALESCE(SUM(e.amount_paise),0) FROM expenses e"+where, args...,
+	).Scan(&page.Total, &page.TotalAmountPaise); err != nil {
+		return nil, err
+	}
+
+	q := fmt.Sprintf("%s%s ORDER BY %s LIMIT $%d OFFSET $%d",
+		selectExpense, where, orderBy(f.Sort), len(args)+1, len(args)+2)
+	args = append(args, f.PageSize, (f.Page-1)*f.PageSize)
+	rows, err := r.pool.Query(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		e, err := scanExpense(rows)
+		if err != nil {
+			return nil, err
+		}
+		page.Items = append(page.Items, *e)
+	}
+	return page, rows.Err()
+}

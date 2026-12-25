@@ -1,0 +1,17 @@
+# Default / deployable configuration. In Kubernetes mount this via a ConfigMap and
+# supply the password via the MONEYBALL_DATABASE_PASSWORD env var (Secret).
+server:
+  port: 8080
+  readTimeout: 10s
+  writeTimeout: 10s
+  allowedOrigins: []
+database:
+  host: postgres
+  port: 5432
+  user: moneyball
+  password: ""
+  name: moneyball
+  sslmode: disable
+  maxConns: 10
+log:
+  level: info

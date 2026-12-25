@@ -1,0 +1,17 @@
+# Used by integration tests. The database name MUST end with "_test"
+# because tests truncate all tables.
+server:
+  port: 8081
+  readTimeout: 10s
+  writeTimeout: 10s
+  allowedOrigins: []
+database:
+  host: localhost
+  port: 5432
+  user: moneyball
+  password: moneyball
+  name: moneyball_test
+  sslmode: disable
+  maxConns: 5
+log:
+  level: warn
