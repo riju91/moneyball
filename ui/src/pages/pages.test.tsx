@@ -7,8 +7,8 @@ import { api } from "../api";
 import type { ExpensePage } from "../types";
 
 const categories = [
-  { id: 1, name: "Food", color: "#f97316", subcategories: [{ id: 10, categoryId: 1, name: "Dining" }] },
-  { id: 2, name: "Transport", color: "#0ea5e9", subcategories: [{ id: 20, categoryId: 2, name: "Fuel" }] },
+  { id: 1, name: "Food", color: "#f97316", type: "EXPENSE" as const, subcategories: [{ id: 10, categoryId: 1, name: "Dining" }] },
+  { id: 2, name: "Transport", color: "#0ea5e9", type: "EXPENSE" as const, subcategories: [{ id: 20, categoryId: 2, name: "Fuel" }] },
 ];
 const page: ExpensePage = {
   items: [
@@ -26,6 +26,11 @@ beforeEach(() => {
   vi.spyOn(api, "categories").mockResolvedValue(categories);
   vi.spyOn(api, "paymentMethods").mockResolvedValue(["UPI", "CASH"]);
   vi.spyOn(api, "listExpenses").mockResolvedValue(page);
+  vi.spyOn(api, "summary").mockResolvedValue({
+    ytd: { income: 100000, expense: 25000.5, investment: 10000, savings: 74999.5 },
+    month: { income: 50000, expense: 60000, investment: 0, savings: -10000 },
+    filtered: { income: 0, expense: 549.5, investment: 0, savings: -549.5 },
+  });
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -35,7 +40,7 @@ describe("expense list", () => {
     expect(await screen.findByText("Dinner")).toBeInTheDocument();
     expect(screen.getByText("UPI")).toBeInTheDocument();
     expect(screen.getByTitle("Payment method not specified")).toBeInTheDocument();
-    expect(screen.getByText(/549\.50/)).toBeInTheDocument();
+    expect(screen.getAllByText(/549\.50/).length).toBeGreaterThan(0);
   });
 
   it("applies the category filter through the API", async () => {

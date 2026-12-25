@@ -40,6 +40,23 @@ func IsValidPaymentMethod(m string) bool {
 // PaymentMethodNone is the filter value matching expenses with no payment method.
 const PaymentMethodNone = "NONE"
 
+// Category types. Every category has exactly one; the default is expense.
+const (
+	TypeIncome     = "INCOME"
+	TypeExpense    = "EXPENSE"
+	TypeInvestment = "INVESTMENT"
+)
+
+func IsValidCategoryType(t string) bool {
+	return t == TypeIncome || t == TypeExpense || t == TypeInvestment
+}
+
+// ConflictError is an ErrConflict that carries a specific user-facing message.
+type ConflictError struct{ Msg string }
+
+func (e *ConflictError) Error() string        { return e.Msg }
+func (e *ConflictError) Is(target error) bool { return target == ErrConflict }
+
 type Subcategory struct {
 	ID         int64  `json:"id"`
 	CategoryID int64  `json:"categoryId"`
@@ -50,6 +67,7 @@ type Category struct {
 	ID            int64         `json:"id"`
 	Name          string        `json:"name"`
 	Color         string        `json:"color"`
+	Type          string        `json:"type"`
 	Subcategories []Subcategory `json:"subcategories"`
 }
 
@@ -58,6 +76,7 @@ type Ref struct {
 	ID    int64  `json:"id"`
 	Name  string `json:"name"`
 	Color string `json:"color,omitempty"`
+	Type  string `json:"type,omitempty"` // category type (INCOME/EXPENSE/INVESTMENT)
 }
 
 // Expense amounts are held in paise.
@@ -116,6 +135,8 @@ type ExpenseRepository interface {
 	Update(ctx context.Context, id int64, in ExpenseInput) (*Expense, error)
 	Delete(ctx context.Context, id int64) error
 	List(ctx context.Context, f ExpenseFilter) (*ExpensePage, error)
+	// Totals sums the filtered entries by category type.
+	Totals(ctx context.Context, f ExpenseFilter) (Totals, error)
 }
 
 // Recurrence frequencies.
@@ -195,12 +216,14 @@ type RecurringService interface {
 type CategoryRepository interface {
 	List(ctx context.Context) ([]Category, error)
 	GetCategory(ctx context.Context, id int64) (*Category, error)
-	CreateCategory(ctx context.Context, name, color string) (*Category, error)
-	UpdateCategory(ctx context.Context, id int64, name, color string) (*Category, error)
+	CreateCategory(ctx context.Context, name, color, typ string) (*Category, error)
+	UpdateCategory(ctx context.Context, id int64, name, color, typ string) (*Category, error)
 	DeleteCategory(ctx context.Context, id int64) error
 	CreateSubcategory(ctx context.Context, categoryID int64, name string) (*Subcategory, error)
 	UpdateSubcategory(ctx context.Context, id int64, name string) (*Subcategory, error)
 	DeleteSubcategory(ctx context.Context, id int64) error
+	// CategoryHasEntries reports whether any expense or recurring series uses the category.
+	CategoryHasEntries(ctx context.Context, id int64) (bool, error)
 	// SubcategoryBelongs reports whether the subcategory exists under the category.
 	SubcategoryBelongs(ctx context.Context, subcategoryID, categoryID int64) (bool, error)
 	CategoryExists(ctx context.Context, id int64) (bool, error)
@@ -213,14 +236,17 @@ type ExpenseService interface {
 	Update(ctx context.Context, id int64, in ExpenseInput) (*Expense, error)
 	Delete(ctx context.Context, id int64) error
 	List(ctx context.Context, f ExpenseFilter) (*ExpensePage, error)
+	// Summary returns year-to-date, current-month and filtered totals relative to today.
+	Summary(ctx context.Context, f ExpenseFilter, today time.Time) (*Summary, error)
 }
 
 // CategoryService holds category business rules.
 type CategoryService interface {
 	Get(ctx context.Context, id int64) (*Category, error)
 	List(ctx context.Context) ([]Category, error)
-	CreateCategory(ctx context.Context, name, color string) (*Category, error)
-	UpdateCategory(ctx context.Context, id int64, name, color string) (*Category, error)
+	// CreateCategory: empty typ means EXPENSE. UpdateCategory: empty typ keeps the current type.
+	CreateCategory(ctx context.Context, name, color, typ string) (*Category, error)
+	UpdateCategory(ctx context.Context, id int64, name, color, typ string) (*Category, error)
 	DeleteCategory(ctx context.Context, id int64) error
 	CreateSubcategory(ctx context.Context, categoryID int64, name string) (*Subcategory, error)
 	UpdateSubcategory(ctx context.Context, id int64, name string) (*Subcategory, error)
@@ -230,4 +256,21 @@ type CategoryService interface {
 // Pinger is used by the readiness probe.
 type Pinger interface {
 	Ping(ctx context.Context) error
+}
+
+// Totals are sums in paise per category type.
+type Totals struct {
+	Income     int64
+	Expense    int64
+	Investment int64
+}
+
+// Savings is income minus expenses. Investments are part of savings, not deducted.
+func (t Totals) Savings() int64 { return t.Income - t.Expense }
+
+// Summary groups the totals shown on the dashboard.
+type Summary struct {
+	YTD      Totals
+	Month    Totals
+	Filtered Totals
 }

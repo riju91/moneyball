@@ -4,6 +4,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"moneyball/backend/internal/domain"
 )
@@ -94,7 +95,8 @@ func (s *expenseService) Delete(ctx context.Context, id int64) error {
 	return s.expenses.Delete(ctx, id)
 }
 
-func (s *expenseService) List(ctx context.Context, f domain.ExpenseFilter) (*domain.ExpensePage, error) {
+// normalizeFilter applies defaults/limits and validates a list filter.
+func normalizeFilter(f domain.ExpenseFilter) (domain.ExpenseFilter, *domain.ValidationError) {
 	ve := domain.NewValidationError()
 	if f.Page < 1 {
 		f.Page = 1
@@ -118,8 +120,40 @@ func (s *expenseService) List(ctx context.Context, f domain.ExpenseFilter) (*dom
 	if f.PaymentMethod != nil && *f.PaymentMethod != domain.PaymentMethodNone && !domain.IsValidPaymentMethod(*f.PaymentMethod) {
 		ve.Add("paymentMethod", "invalid payment method")
 	}
+	return f, ve
+}
+
+func (s *expenseService) List(ctx context.Context, f domain.ExpenseFilter) (*domain.ExpensePage, error) {
+	f, ve := normalizeFilter(f)
 	if ve.HasErrors() {
 		return nil, ve
 	}
 	return s.expenses.List(ctx, f)
+}
+
+// Summary computes year-to-date (1 Jan..today), the whole current calendar month,
+// and the totals for the caller's filters. The first two ignore the filters.
+func (s *expenseService) Summary(ctx context.Context, f domain.ExpenseFilter, today time.Time) (*domain.Summary, error) {
+	f, ve := normalizeFilter(f)
+	if ve.HasErrors() {
+		return nil, ve
+	}
+	y, m, _ := today.Date()
+	yearStart := time.Date(y, time.January, 1, 0, 0, 0, 0, time.UTC)
+	monthStart := time.Date(y, m, 1, 0, 0, 0, 0, time.UTC)
+	monthEnd := monthStart.AddDate(0, 1, -1)
+	today = time.Date(y, m, today.Day(), 0, 0, 0, 0, time.UTC)
+
+	var out domain.Summary
+	var err error
+	if out.YTD, err = s.expenses.Totals(ctx, domain.ExpenseFilter{DateFrom: &yearStart, DateTo: &today}); err != nil {
+		return nil, err
+	}
+	if out.Month, err = s.expenses.Totals(ctx, domain.ExpenseFilter{DateFrom: &monthStart, DateTo: &monthEnd}); err != nil {
+		return nil, err
+	}
+	if out.Filtered, err = s.expenses.Totals(ctx, f); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }

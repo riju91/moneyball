@@ -936,3 +936,204 @@ func TestRecurringResizeAndListStayConsistent(t *testing.T) {
 		t.Errorf("ordinary expense must be untouched: %d", g.Status)
 	}
 }
+
+// ---------- category types and savings summary ----------
+
+type typed struct{ salary, salarySub, food, foodSub, invest, investSub int64 }
+
+func seedTyped(t *testing.T) typed {
+	t.Helper()
+	reset(t)
+	mk := func(name, typ string) (int64, int64) {
+		body := map[string]any{"name": name}
+		if typ != "" {
+			body["type"] = typ
+		}
+		r := call(t, "POST", "/api/v1/categories", body)
+		if r.Status != 201 {
+			t.Fatalf("create %s: %d %s", name, r.Status, r.Raw)
+		}
+		cid := id(r.Body["id"])
+		s := call(t, "POST", fmt.Sprintf("/api/v1/categories/%d/subcategories", cid), map[string]any{"name": name + " sub"})
+		return cid, id(s.Body["id"])
+	}
+	var x typed
+	x.salary, x.salarySub = mk("Salary", "INCOME")
+	x.food, x.foodSub = mk("Food", "") // default type
+	x.invest, x.investSub = mk("Stocks", "INVESTMENT")
+	return x
+}
+
+func summary(t *testing.T, q string) map[string]map[string]float64 {
+	t.Helper()
+	r := call(t, "GET", "/api/v1/summary?"+q, nil)
+	if r.Status != 200 {
+		t.Fatalf("summary %q: %d %s", q, r.Status, r.Raw)
+	}
+	out := map[string]map[string]float64{}
+	for k, v := range r.Body {
+		out[k] = map[string]float64{}
+		for kk, vv := range v.(map[string]any) {
+			out[k][kk] = vv.(float64)
+		}
+	}
+	return out
+}
+
+func TestCategoryTypeDefaultsAndValidation(t *testing.T) {
+	x := seedTyped(t)
+	get := func(cid int64) string {
+		return call(t, "GET", fmt.Sprintf("/api/v1/categories/%d", cid), nil).Body["type"].(string)
+	}
+	if get(x.salary) != "INCOME" || get(x.food) != "EXPENSE" || get(x.invest) != "INVESTMENT" {
+		t.Error("types not stored / defaulted")
+	}
+	// list includes the type
+	var cats []map[string]any
+	_ = json.Unmarshal(call(t, "GET", "/api/v1/categories", nil).Raw, &cats)
+	for _, c := range cats {
+		if c["type"] == nil || c["type"] == "" {
+			t.Errorf("category without type: %v", c)
+		}
+	}
+	if r := call(t, "POST", "/api/v1/categories", map[string]any{"name": "Bad", "type": "SAVINGS"}); r.Status != 400 {
+		t.Errorf("invalid type: %d", r.Status)
+	}
+	if r := call(t, "POST", "/api/v1/categories", map[string]any{"name": "lower", "type": "income"}); r.Status != 400 {
+		t.Errorf("types are upper-case: %d", r.Status)
+	}
+	// expense responses carry the category type
+	eid := addExpense(t, x.salary, x.salarySub, "2026-01-01", 100, nil)
+	g := call(t, "GET", fmt.Sprintf("/api/v1/expenses/%d", eid), nil)
+	if g.Body["category"].(map[string]any)["type"] != "INCOME" {
+		t.Errorf("expense category type: %s", g.Raw)
+	}
+}
+
+func TestCategoryTypeChangeRules(t *testing.T) {
+	x := seedTyped(t)
+	put := func(cid int64, body map[string]any) resp {
+		return call(t, "PUT", fmt.Sprintf("/api/v1/categories/%d", cid), body)
+	}
+	// no entries yet: allowed
+	if r := put(x.food, map[string]any{"name": "Food", "type": "INCOME"}); r.Status != 200 || r.Body["type"] != "INCOME" {
+		t.Fatalf("change without entries: %d %s", r.Status, r.Raw)
+	}
+	// omitted type keeps it
+	if r := put(x.food, map[string]any{"name": "Food2"}); r.Status != 200 || r.Body["type"] != "INCOME" {
+		t.Errorf("omitted type should keep: %d %s", r.Status, r.Raw)
+	}
+	// with an expense: blocked, with a message; unchanged afterwards
+	addExpense(t, x.food, x.foodSub, "2026-01-01", 10, nil)
+	r := put(x.food, map[string]any{"name": "Food2", "type": "EXPENSE"})
+	if r.Status != 409 || !strings.Contains(string(r.Raw), "cannot change the type") {
+		t.Errorf("blocked change: %d %s", r.Status, r.Raw)
+	}
+	if g := call(t, "GET", fmt.Sprintf("/api/v1/categories/%d", x.food), nil); g.Body["type"] != "INCOME" {
+		t.Errorf("type changed despite conflict: %s", g.Raw)
+	}
+	// renaming / recolouring while keeping the type is still fine
+	if r := put(x.food, map[string]any{"name": "Groceries", "color": "#123456", "type": "INCOME"}); r.Status != 200 {
+		t.Errorf("rename with same type: %d %s", r.Status, r.Raw)
+	}
+	// a recurring series also counts as usage
+	rid := id(newSeries(t, fixture{food: x.invest, dining: x.investSub}, nil).Body["id"])
+	if r := put(x.invest, map[string]any{"name": "Stocks", "type": "EXPENSE"}); r.Status != 409 {
+		t.Errorf("series should block: %d", r.Status)
+	}
+	call(t, "DELETE", fmt.Sprintf("/api/v1/recurring-expenses/%d", rid), nil)
+	if r := put(x.invest, map[string]any{"name": "Stocks", "type": "EXPENSE"}); r.Status != 200 {
+		t.Errorf("after series removed: %d %s", r.Status, r.Raw)
+	}
+	if r := put(x.invest, map[string]any{"name": "Stocks", "type": "NOPE"}); r.Status != 400 {
+		t.Errorf("invalid type on update: %d", r.Status)
+	}
+}
+
+func TestSummaryTotalsAndSavings(t *testing.T) {
+	x := seedTyped(t)
+	// today = 2026-12-26 in all queries below
+	addExpense(t, x.salary, x.salarySub, "2026-12-01", 100000, nil)   // income, this month
+	addExpense(t, x.salary, x.salarySub, "2026-06-01", 90000.50, nil) // income, earlier this year
+	addExpense(t, x.food, x.foodSub, "2026-12-10", 12000.25, nil)     // expense, this month
+	addExpense(t, x.food, x.foodSub, "2026-03-10", 5000, nil)         // expense, earlier this year
+	addExpense(t, x.invest, x.investSub, "2026-12-15", 20000, nil)    // investment, this month
+	addExpense(t, x.food, x.foodSub, "2025-12-31", 777, nil)          // last year
+	addExpense(t, x.food, x.foodSub, "2026-12-30", 400, nil)          // later this month, after "today"
+
+	s := summary(t, "today=2026-12-26")
+	// YTD: 1 Jan..26 Dec (excludes 2025 and the 30 Dec entry)
+	if y := s["ytd"]; y["income"] != 190000.50 || y["expense"] != 17000.25 || y["investment"] != 20000 || y["savings"] != 173000.25 {
+		t.Errorf("ytd: %v", y)
+	}
+	// month: the whole of December, including the 30th
+	if m := s["month"]; m["income"] != 100000 || m["expense"] != 12400.25 || m["investment"] != 20000 || m["savings"] != 87599.75 {
+		t.Errorf("month: %v", m)
+	}
+	// filtered with no filters: all-time
+	if f := s["filtered"]; f["income"] != 190000.50 || f["expense"] != 18177.25 || f["savings"] != 171823.25 {
+		t.Errorf("filtered (all time): %v", f)
+	}
+	// investments are part of savings, not deducted: savings == income - expense exactly
+	for k, v := range s {
+		if v["savings"] != v["income"]-v["expense"] {
+			t.Errorf("%s: savings %v != income-expense", k, v)
+		}
+	}
+}
+
+func TestSummaryFiltersOnlyAffectFilteredScope(t *testing.T) {
+	x := seedTyped(t)
+	addExpense(t, x.salary, x.salarySub, "2026-12-01", 5000, "UPI")
+	addExpense(t, x.food, x.foodSub, "2026-12-02", 1000, "CASH")
+	addExpense(t, x.food, x.foodSub, "2026-11-02", 300, "CASH")
+
+	s := summary(t, fmt.Sprintf("today=2026-12-26&categoryId=%d", x.food))
+	if f := s["filtered"]; f["expense"] != 1300 || f["income"] != 0 || f["savings"] != -1300 {
+		t.Errorf("category filter (negative savings): %v", f)
+	}
+	if s["ytd"]["income"] != 5000 || s["month"]["income"] != 5000 {
+		t.Errorf("ytd/month must ignore filters: %v %v", s["ytd"], s["month"])
+	}
+	s = summary(t, "today=2026-12-26&dateFrom=2026-12-01&dateTo=2026-12-31")
+	if f := s["filtered"]; f["expense"] != 1000 || f["income"] != 5000 {
+		t.Errorf("date range: %v", f)
+	}
+	s = summary(t, fmt.Sprintf("today=2026-12-26&subcategoryId=%d", x.salarySub))
+	if f := s["filtered"]; f["income"] != 5000 || f["expense"] != 0 {
+		t.Errorf("subcategory filter: %v", f)
+	}
+	s = summary(t, "today=2026-12-26&paymentMethod=CASH")
+	if f := s["filtered"]; f["expense"] != 1300 || f["income"] != 0 {
+		t.Errorf("payment filter: %v", f)
+	}
+}
+
+func TestSummaryEmptyAndInvalid(t *testing.T) {
+	seedTyped(t)
+	s := summary(t, "today=2026-12-26")
+	for scope, v := range s {
+		if v["income"] != 0 || v["expense"] != 0 || v["investment"] != 0 || v["savings"] != 0 {
+			t.Errorf("%s should be all zero: %v", scope, v)
+		}
+	}
+	for _, q := range []string{"today=26-12-2026", "dateFrom=nope", "dateFrom=2026-02-01&dateTo=2026-01-01", "categoryId=0"} {
+		if r := call(t, "GET", "/api/v1/summary?"+q, nil); r.Status != 400 {
+			t.Errorf("%s: %d", q, r.Status)
+		}
+	}
+	if r := call(t, "GET", "/api/v1/summary", nil); r.Status != 200 { // today defaults to now
+		t.Errorf("no params: %d", r.Status)
+	}
+}
+
+func TestSummaryCountsRecurringEntriesByType(t *testing.T) {
+	x := seedTyped(t)
+	// monthly salary series: 3 entries from 2026-10-25 .. 2026-12-25
+	newSeries(t, fixture{food: x.salary, dining: x.salarySub}, map[string]any{
+		"startDate": "2026-10-25", "occurrences": 3, "amount": 50000})
+	s := summary(t, "today=2026-12-26")
+	if s["ytd"]["income"] != 150000 || s["month"]["income"] != 50000 {
+		t.Errorf("series income: ytd=%v month=%v", s["ytd"], s["month"])
+	}
+}

@@ -19,7 +19,7 @@ var _ domain.ExpenseRepository = (*ExpenseRepo)(nil)
 
 const selectExpense = `
 SELECT e.id, e.expense_date, e.payment_method, e.amount_paise,
-       c.id, c.name, c.color, s.id, s.name,
+       c.id, c.name, c.color, c.type, s.id, s.name,
        e.description, e.created_at, e.updated_at, e.recurring_expense_id
 FROM expenses e
 JOIN categories c    ON c.id = e.category_id
@@ -28,7 +28,7 @@ JOIN subcategories s ON s.id = e.subcategory_id`
 func scanExpense(row pgx.Row) (*domain.Expense, error) {
 	var e domain.Expense
 	err := row.Scan(&e.ID, &e.Date, &e.PaymentMethod, &e.AmountPaise,
-		&e.Category.ID, &e.Category.Name, &e.Category.Color, &e.Subcategory.ID, &e.Subcategory.Name,
+		&e.Category.ID, &e.Category.Name, &e.Category.Color, &e.Category.Type, &e.Subcategory.ID, &e.Subcategory.Name,
 		&e.Description, &e.CreatedAt, &e.UpdatedAt, &e.RecurringExpenseID)
 	if err != nil {
 		return nil, err
@@ -151,4 +151,32 @@ func (r *ExpenseRepo) List(ctx context.Context, f domain.ExpenseFilter) (*domain
 		page.Items = append(page.Items, *e)
 	}
 	return page, rows.Err()
+}
+
+func (r *ExpenseRepo) Totals(ctx context.Context, f domain.ExpenseFilter) (domain.Totals, error) {
+	where, args := buildWhere(f)
+	rows, err := r.pool.Query(ctx, `
+SELECT c.type, COALESCE(SUM(e.amount_paise), 0)
+FROM expenses e JOIN categories c ON c.id = e.category_id`+where+` GROUP BY c.type`, args...)
+	var t domain.Totals
+	if err != nil {
+		return t, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var typ string
+		var sum int64
+		if err := rows.Scan(&typ, &sum); err != nil {
+			return t, err
+		}
+		switch typ {
+		case domain.TypeIncome:
+			t.Income = sum
+		case domain.TypeInvestment:
+			t.Investment = sum
+		default:
+			t.Expense = sum
+		}
+	}
+	return t, rows.Err()
 }

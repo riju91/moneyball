@@ -14,6 +14,7 @@ type stubCats struct {
 	err      error
 	gotName  string
 	gotColor string
+	gotType  string
 }
 
 func (s *stubCats) Get(_ context.Context, id int64) (*domain.Category, error) {
@@ -23,15 +24,15 @@ func (s *stubCats) Get(_ context.Context, id int64) (*domain.Category, error) {
 	return &domain.Category{ID: id, Name: "Food", Subcategories: []domain.Subcategory{}}, nil
 }
 func (s *stubCats) List(context.Context) ([]domain.Category, error) { return nil, s.err }
-func (s *stubCats) CreateCategory(_ context.Context, n, c string) (*domain.Category, error) {
-	s.gotName, s.gotColor = n, c
+func (s *stubCats) CreateCategory(_ context.Context, n, c, t string) (*domain.Category, error) {
+	s.gotName, s.gotColor, s.gotType = n, c, t
 	if s.err != nil {
 		return nil, s.err
 	}
 	return &domain.Category{ID: 1, Name: n, Color: c, Subcategories: []domain.Subcategory{}}, nil
 }
-func (s *stubCats) UpdateCategory(_ context.Context, id int64, n, c string) (*domain.Category, error) {
-	s.gotName, s.gotColor = n, c
+func (s *stubCats) UpdateCategory(_ context.Context, id int64, n, c, t string) (*domain.Category, error) {
+	s.gotName, s.gotColor, s.gotType = n, c, t
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -115,5 +116,30 @@ func TestCategoryEndpointsBadInput(t *testing.T) {
 		if rec := do(t, r, e.method, e.path, e.body); rec.Code != 400 || !strings.Contains(rec.Body.String(), "BAD_REQUEST") {
 			t.Errorf("%s %s: %d %s", e.method, e.path, rec.Code, rec.Body)
 		}
+	}
+}
+
+func TestCategoryTypePassedThrough(t *testing.T) {
+	s := &stubCats{}
+	r := catRouter(s)
+	do(t, r, "POST", "/api/v1/categories", `{"name":"Salary","type":"INCOME"}`)
+	if s.gotType != "INCOME" {
+		t.Errorf("create type %q", s.gotType)
+	}
+	do(t, r, "PUT", "/api/v1/categories/1", `{"name":"Salary","type":"INVESTMENT"}`)
+	if s.gotType != "INVESTMENT" {
+		t.Errorf("update type %q", s.gotType)
+	}
+	do(t, r, "PUT", "/api/v1/categories/1", `{"name":"Salary"}`)
+	if s.gotType != "" {
+		t.Errorf("omitted type should be passed as empty, got %q", s.gotType)
+	}
+}
+
+func TestConflictMessageIsReturned(t *testing.T) {
+	r := catRouter(&stubCats{err: &domain.ConflictError{Msg: "cannot change the type of a category that has expenses"}})
+	rec := do(t, r, "PUT", "/api/v1/categories/1", `{"name":"x","type":"INCOME"}`)
+	if rec.Code != 409 || !strings.Contains(rec.Body.String(), "cannot change the type") {
+		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 }

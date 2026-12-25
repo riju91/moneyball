@@ -4,7 +4,7 @@ import { api, ApiError } from "../api";
 import { useToast } from "../components/Toast";
 import SubcategorySelect from "../components/SubcategorySelect";
 import SeriesLength from "../components/SeriesLength";
-import { formatDate, resolveLength, paymentLabel, todayISO, validateExpense, type LengthInput } from "../format";
+import { formatDate, resolveLength, paymentLabel, todayISO, typeLabel, validateExpense, type LengthInput } from "../format";
 import type { Category, Frequency, Recurring } from "../types";
 
 export default function ExpenseFormPage() {
@@ -171,7 +171,7 @@ export default function ExpenseFormPage() {
         <Field label="Category" required error={errors.categoryId}>
           <select value={categoryId} onChange={(e) => { setCategoryId(e.target.value); setSubcategoryId(""); }}>
             <option value="">Select category</option>
-            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}{c.type !== "EXPENSE" ? ` (${typeLabel(c.type)})` : ""}</option>)}
           </select>
         </Field>
         <Field label="Subcategory" required error={errors.subcategoryId}>

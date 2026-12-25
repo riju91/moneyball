@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { CategoryChip, PaymentBadge } from "../components/Chips";
-import { formatDate, formatRupees } from "../format";
-import type { Category, ExpensePage } from "../types";
+import TotalsPanel from "../components/TotalsPanel";
+import { formatDate, signedAmount, todayISO, typeLabel } from "../format";
+import type { Category, ExpensePage, Summary } from "../types";
 
 const KEYS = ["categoryId", "subcategoryId", "dateFrom", "dateTo", "page"] as const;
 
@@ -13,6 +14,7 @@ export default function ExpenseList() {
   const location = useLocation();
   const [data, setData] = useState<ExpensePage | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [summary, setSummary] = useState<Summary | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -28,6 +30,7 @@ export default function ExpenseList() {
       .then((d) => { if (live) { setData(d); setError(""); } })
       .catch((e) => live && setError(e.message))
       .finally(() => live && setLoading(false));
+    api.summary(f, todayISO()).then((sm) => live && setSummary(sm)).catch(() => {});
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
@@ -45,15 +48,12 @@ export default function ExpenseList() {
 
   return (
     <>
-      <section className="summary">
-        <div className="card stat grad-1">
-          <span>{hasFilters ? "Filtered total" : "Total spent"}</span>
-          <strong>{data ? formatRupees(data.totalAmount) : "—"}</strong>
-        </div>
-        <div className="card stat grad-2">
-          <span>Entries</span>
-          <strong>{data ? data.totalItems : "—"}</strong>
-        </div>
+      <section className="summary" aria-label="Totals">
+        <TotalsPanel testId="panel-ytd" accent="grad-1" title="Year to date" subtitle={String(new Date().getFullYear())} totals={summary?.ytd} />
+        <TotalsPanel testId="panel-month" accent="grad-3" title="This month"
+          subtitle={new Date().toLocaleDateString("en-GB", { month: "long", year: "numeric" })} totals={summary?.month} />
+        <TotalsPanel testId="panel-filtered" accent="grad-2" title="Current filters"
+          subtitle={`${hasFilters ? "Filtered" : "All time"}${data ? ` · ${data.totalItems} entries` : ""}`} totals={summary?.filtered} />
       </section>
 
       <section className="card filters" aria-label="Filters">
@@ -90,11 +90,11 @@ export default function ExpenseList() {
               <tr key={e.id} tabIndex={0} className="clickable" onClick={() => edit(e.id)}
                   onKeyDown={(ev) => ev.key === "Enter" && edit(e.id)} aria-label={`Edit expense ${e.id}`}>
                 <td>{formatDate(e.date)}{e.recurringExpenseId && <span className="repeat-mark" title="Part of a recurring expense" aria-label="recurring"> 🔁</span>}</td>
-                <td><CategoryChip name={e.category.name} color={e.category.color} /></td>
+                <td><CategoryChip name={e.category.name} color={e.category.color} />{e.category.type && e.category.type !== "EXPENSE" && <span className={`type-tag t-${e.category.type.toLowerCase()}`}>{typeLabel(e.category.type)}</span>}</td>
                 <td>{e.subcategory.name}</td>
                 <td><PaymentBadge method={e.paymentMethod} /></td>
                 <td className="desc">{e.description || <span className="muted">—</span>}</td>
-                <td className="num amount">{formatRupees(e.amount)}</td>
+                <td className={`num amount t-${(e.category.type ?? "EXPENSE").toLowerCase()}`}>{signedAmount(e.amount, e.category.type)}</td>
               </tr>
             ))}
           </tbody>

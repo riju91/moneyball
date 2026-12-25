@@ -1,4 +1,4 @@
-import type { Category, Expense, ExpensePage, ExpensePayload, ListFilters, Recurring, RecurringPayload, SeriesLength, Subcategory } from "./types";
+import type { Category, CategoryType, Summary, Expense, ExpensePage, ExpensePayload, ListFilters, Recurring, RecurringPayload, SeriesLength, Subcategory } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public fields: Record<string, string> = {}) {
@@ -33,10 +33,16 @@ export const api = {
     request<Expense>(`/expenses/${id}`, { method: "PUT", body: JSON.stringify(p) }),
   deleteExpense: (id: number | string) => request<void>(`/expenses/${id}`, { method: "DELETE" }),
   categories: () => request<Category[]>("/categories"),
-  createCategory: (name: string, color: string) =>
-    request<Category>("/categories", { method: "POST", body: JSON.stringify({ name, color }) }),
-  updateCategory: (id: number, name: string, color: string) =>
-    request<Category>(`/categories/${id}`, { method: "PUT", body: JSON.stringify({ name, color }) }),
+  createCategory: (name: string, color: string, type: CategoryType) =>
+    request<Category>("/categories", { method: "POST", body: JSON.stringify({ name, color, type }) }),
+  updateCategory: (id: number, name: string, color: string, type: CategoryType) =>
+    request<Category>(`/categories/${id}`, { method: "PUT", body: JSON.stringify({ name, color, type }) }),
+  /** YTD / current month (relative to `today`) plus totals for the given list filters. */
+  summary(f: ListFilters, today: string): Promise<Summary> {
+    const q = new URLSearchParams({ today });
+    (Object.entries(f) as [string, string | undefined][]).forEach(([k, v]) => v && k !== "page" && q.set(k, v));
+    return request(`/summary?${q.toString()}`);
+  },
   deleteCategory: (id: number) => request<void>(`/categories/${id}`, { method: "DELETE" }),
   createSubcategory: (categoryId: number, name: string) =>
     request<Subcategory>(`/categories/${categoryId}/subcategories`, { method: "POST", body: JSON.stringify({ name }) }),

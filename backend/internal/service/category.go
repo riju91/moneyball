@@ -36,32 +36,58 @@ func (s *categoryService) List(ctx context.Context) ([]domain.Category, error) {
 	return s.repo.List(ctx)
 }
 
-func (s *categoryService) CreateCategory(ctx context.Context, name, color string) (*domain.Category, error) {
-	ve := domain.NewValidationError()
-	name = validName(ve, name)
+func validColor(ve *domain.ValidationError, color string) string {
 	if color == "" {
-		color = DefaultColor
-	} else if !colorRe.MatchString(color) {
+		return DefaultColor
+	}
+	if !colorRe.MatchString(color) {
 		ve.Add("color", "color must be a hex value like #aabbcc")
 	}
-	if ve.HasErrors() {
-		return nil, ve
-	}
-	return s.repo.CreateCategory(ctx, name, color)
+	return color
 }
 
-func (s *categoryService) UpdateCategory(ctx context.Context, id int64, name, color string) (*domain.Category, error) {
+func (s *categoryService) CreateCategory(ctx context.Context, name, color, typ string) (*domain.Category, error) {
 	ve := domain.NewValidationError()
 	name = validName(ve, name)
-	if color == "" {
-		color = DefaultColor
-	} else if !colorRe.MatchString(color) {
-		ve.Add("color", "color must be a hex value like #aabbcc")
+	color = validColor(ve, color)
+	if typ == "" {
+		typ = domain.TypeExpense
+	} else if !domain.IsValidCategoryType(typ) {
+		ve.Add("type", "type must be INCOME, EXPENSE or INVESTMENT")
 	}
 	if ve.HasErrors() {
 		return nil, ve
 	}
-	return s.repo.UpdateCategory(ctx, id, name, color)
+	return s.repo.CreateCategory(ctx, name, color, typ)
+}
+
+func (s *categoryService) UpdateCategory(ctx context.Context, id int64, name, color, typ string) (*domain.Category, error) {
+	ve := domain.NewValidationError()
+	name = validName(ve, name)
+	color = validColor(ve, color)
+	if typ != "" && !domain.IsValidCategoryType(typ) {
+		ve.Add("type", "type must be INCOME, EXPENSE or INVESTMENT")
+	}
+	if ve.HasErrors() {
+		return nil, ve
+	}
+	cur, err := s.repo.GetCategory(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if typ == "" {
+		typ = cur.Type
+	}
+	if typ != cur.Type {
+		used, err := s.repo.CategoryHasEntries(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if used {
+			return nil, &domain.ConflictError{Msg: "cannot change the type of a category that has expenses or recurring series"}
+		}
+	}
+	return s.repo.UpdateCategory(ctx, id, name, color, typ)
 }
 
 func (s *categoryService) DeleteCategory(ctx context.Context, id int64) error {

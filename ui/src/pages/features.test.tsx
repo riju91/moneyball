@@ -8,8 +8,8 @@ import type { Category, Expense, Recurring } from "../types";
 
 let categories: Category[];
 const mkCats = (): Category[] => [
-  { id: 1, name: "Food", color: "#f97316", subcategories: [{ id: 10, categoryId: 1, name: "Dining" }] },
-  { id: 2, name: "Transport", color: "#0ea5e9", subcategories: [] },
+  { id: 1, name: "Food", color: "#f97316", type: "EXPENSE", subcategories: [{ id: 10, categoryId: 1, name: "Dining" }] },
+  { id: 2, name: "Transport", color: "#0ea5e9", type: "EXPENSE", subcategories: [] },
 ];
 const renderAt = (path: string) => render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>);
 
@@ -229,14 +229,14 @@ describe("categories page", () => {
 
     await userEvent.type(screen.getByPlaceholderText("e.g. Pets"), "Pets");
     await userEvent.click(screen.getByRole("button", { name: "Add category" }));
-    await waitFor(() => expect(create).toHaveBeenCalledWith("Pets", "#6366f1"));
+    await waitFor(() => expect(create).toHaveBeenCalledWith("Pets", "#6366f1", "EXPENSE"));
 
     await userEvent.click(screen.getByRole("button", { name: "Edit category Transport" }));
     const input = screen.getByLabelText("Category name");
     await userEvent.clear(input);
     await userEvent.type(input, "Travel");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(update).toHaveBeenCalledWith(2, "Travel", "#0ea5e9"));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(2, "Travel", "#0ea5e9", "EXPENSE"));
 
     await userEvent.click(screen.getByRole("button", { name: "Delete category Transport" }));
     await waitFor(() => expect(del).toHaveBeenCalledWith(2));
@@ -266,9 +266,51 @@ describe("categories page", () => {
 
   it("explains a delete conflict", async () => {
     const { ApiError } = await import("../api");
-    vi.spyOn(api, "deleteCategory").mockRejectedValue(new ApiError(409, "conflict"));
+    vi.spyOn(api, "deleteCategory").mockRejectedValue(new ApiError(409, "operation conflicts with existing data (duplicate name or resource in use)"));
     renderAt("/categories");
     await userEvent.click(await screen.findByRole("button", { name: "Delete category Food" }));
     expect(await screen.findByText(/still in use/)).toBeInTheDocument();
+  });
+});
+
+describe("category types", () => {
+  it("creates a category with the chosen type", async () => {
+    const create = vi.spyOn(api, "createCategory").mockResolvedValue(categories[0]);
+    renderAt("/categories");
+    await screen.findByRole("region", { name: "Category Food" });
+    await userEvent.type(screen.getByPlaceholderText("e.g. Pets"), "Salary");
+    await userEvent.selectOptions(screen.getByLabelText("New category type"), "INCOME");
+    await userEvent.click(screen.getByRole("button", { name: "Add category" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith("Salary", "#6366f1", "INCOME"));
+  });
+
+  it("shows each category's type and edits it", async () => {
+    categories[1].type = "INVESTMENT";
+    const update = vi.spyOn(api, "updateCategory").mockResolvedValue(categories[0]);
+    renderAt("/categories");
+    const transport = await screen.findByRole("region", { name: "Category Transport" });
+    expect(within(transport).getByText("Investment")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Edit category Transport" }));
+    expect(screen.getByLabelText("Category type")).toHaveValue("INVESTMENT");
+    await userEvent.selectOptions(screen.getByLabelText("Category type"), "INCOME");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(2, "Transport", "#0ea5e9", "INCOME"));
+  });
+
+  it("explains why a type change was refused", async () => {
+    const { ApiError } = await import("../api");
+    vi.spyOn(api, "updateCategory").mockRejectedValue(new ApiError(409, "cannot change the type of a category that has expenses or recurring series"));
+    renderAt("/categories");
+    await userEvent.click(await screen.findByRole("button", { name: "Edit category Food" }));
+    await userEvent.selectOptions(screen.getByLabelText("Category type"), "INCOME");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/cannot change the type/)).toBeInTheDocument();
+  });
+
+  it("labels non-expense categories in the expense form", async () => {
+    categories.push({ id: 3, name: "Salary", color: "#16a34a", type: "INCOME", subcategories: [] });
+    renderAt("/expenses/new");
+    expect(await screen.findByRole("option", { name: "Salary (Income)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Food" })).toBeInTheDocument();
   });
 });

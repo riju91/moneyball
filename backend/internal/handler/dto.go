@@ -121,6 +121,24 @@ type expenseListResponse struct {
 type categoryRequest struct {
 	Name  string `json:"name"`
 	Color string `json:"color"`
+	Type  string `json:"type"`
+}
+
+type totalsResponse struct {
+	Income     Rupees `json:"income"`
+	Expense    Rupees `json:"expense"`
+	Investment Rupees `json:"investment"`
+	Savings    Rupees `json:"savings"`
+}
+
+func toTotals(t domain.Totals) totalsResponse {
+	return totalsResponse{Rupees(t.Income), Rupees(t.Expense), Rupees(t.Investment), Rupees(t.Savings())}
+}
+
+type summaryResponse struct {
+	YTD      totalsResponse `json:"ytd"`
+	Month    totalsResponse `json:"month"`
+	Filtered totalsResponse `json:"filtered"`
 }
 
 type subcategoryRequest struct {

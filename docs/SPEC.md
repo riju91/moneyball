@@ -182,3 +182,14 @@ New `/categories` page (nav link "Categories") with full CRUD for categories (na
   - Entries the user already deleted individually are not recreated; below 2 entries is rejected (delete the series instead).
 - Series responses include the derived `endDate` (last scheduled date for the current `occurrences`).
 - UI: the *Add* form offers "Ends: after N times | on date" (end date input limited to start + 2 years); the series banner on an entry's edit page has the same control to change the length, with a note of how many entries will be added/removed.
+
+## 15. Category types and savings summary (v1.3)
+- **Type:** every category has a `type`: `INCOME`, `EXPENSE` (default) or `INVESTMENT` (`categories.type`, CHECK-constrained; existing categories become `EXPENSE`). Entries are still rows in `expenses`; their type is that of their category, so income is recorded as an entry in an income category. Seed adds starter categories: *Salary*, *Other Income* (income) and *Investments* (investment).
+- **API:** `POST/PUT /categories` accept optional `type` (create: default `EXPENSE`; update: omitted = unchanged). Category and expense responses include `type`. **Changing a category's type is rejected with 409 while it has any expenses or recurring series.**
+- **Savings:** `total savings = income − expenses`. Investments are *part of* savings (not subtracted) and reported as an "of which invested" figure.
+- **Summary:** `GET /api/v1/summary?today=YYYY-MM-DD&<list filters>` returns `{ytd, month, filtered}`, each `{income, expense, investment, savings}` (rupees):
+  - `ytd`: 1 Jan of `today`'s year → `today`;
+  - `month`: the whole calendar month of `today` (including scheduled future entries);
+  - `filtered`: the supplied list filters (category, subcategory, dateFrom/dateTo, paymentMethod), all-time when none.
+  `ytd` and `month` ignore the list filters. `today` defaults to the server's UTC date; the UI sends the browser's local date.
+- **UI:** the list page's totals area becomes three panels (Year to date · This month · Current filters), each showing income, expenses, **savings** and "of which invested". The category form/page gets a type selector; list amounts are coloured by type (income green with +, investment blue).

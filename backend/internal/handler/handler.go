@@ -53,6 +53,7 @@ func NewRouter(d Deps) http.Handler {
 			r.Put("/{id}", h.updateRecurring)
 			r.Delete("/{id}", h.deleteRecurring)
 		})
+		r.Get("/summary", h.summary)
 		r.Get("/payment-methods", func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, 200, domain.PaymentMethods)
 		})
@@ -256,7 +257,7 @@ func (h *Handler) createCategory(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	c, err := h.Categories.CreateCategory(r.Context(), req.Name, req.Color)
+	c, err := h.Categories.CreateCategory(r.Context(), req.Name, req.Color, req.Type)
 	if err != nil {
 		writeError(w, h.Logger, err)
 		return
@@ -273,7 +274,7 @@ func (h *Handler) updateCategory(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	c, err := h.Categories.UpdateCategory(r.Context(), id, req.Name, req.Color)
+	c, err := h.Categories.UpdateCategory(r.Context(), id, req.Name, req.Color, req.Type)
 	if err != nil {
 		writeError(w, h.Logger, err)
 		return
@@ -417,4 +418,27 @@ func (h *Handler) getCategory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, c)
+}
+
+func (h *Handler) summary(w http.ResponseWriter, r *http.Request) {
+	f, ve := parseFilter(r)
+	today := time.Now().UTC()
+	if v := r.URL.Query().Get("today"); v != "" {
+		d, err := time.Parse(dateLayout, v)
+		if err != nil {
+			ve.Add("today", "must be in YYYY-MM-DD format")
+		} else {
+			today = d
+		}
+	}
+	if ve.HasErrors() {
+		writeError(w, h.Logger, ve)
+		return
+	}
+	s, err := h.Expenses.Summary(r.Context(), f, today)
+	if err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	writeJSON(w, 200, summaryResponse{toTotals(s.YTD), toTotals(s.Month), toTotals(s.Filtered)})
 }

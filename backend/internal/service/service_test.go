@@ -10,9 +10,11 @@ import (
 )
 
 type fakeExpenseRepo struct {
-	created  *domain.ExpenseInput
-	lastList domain.ExpenseFilter
-	err      error
+	totalsFilters []domain.ExpenseFilter
+	totals        domain.Totals
+	created       *domain.ExpenseInput
+	lastList      domain.ExpenseFilter
+	err           error
 }
 
 func (f *fakeExpenseRepo) Create(_ context.Context, in domain.ExpenseInput) (*domain.Expense, error) {
@@ -26,23 +28,39 @@ func (f *fakeExpenseRepo) Update(_ context.Context, id int64, in domain.ExpenseI
 	f.created = &in
 	return &domain.Expense{ID: id}, f.err
 }
+func (f *fakeExpenseRepo) Totals(_ context.Context, fl domain.ExpenseFilter) (domain.Totals, error) {
+	f.totalsFilters = append(f.totalsFilters, fl)
+	return f.totals, f.err
+}
 func (f *fakeExpenseRepo) Delete(context.Context, int64) error { return f.err }
 func (f *fakeExpenseRepo) List(_ context.Context, fl domain.ExpenseFilter) (*domain.ExpensePage, error) {
 	f.lastList = fl
 	return &domain.ExpensePage{}, nil
 }
 
-type fakeCatRepo struct{ belongs, exists bool }
+type fakeCatRepo struct {
+	belongs, exists, hasEntries bool
+	cat                         *domain.Category
+	savedType                   string
+}
 
 func (f *fakeCatRepo) List(context.Context) ([]domain.Category, error) { return nil, nil }
 func (f *fakeCatRepo) GetCategory(context.Context, int64) (*domain.Category, error) {
-	return nil, nil
+	if f.cat == nil {
+		return nil, domain.ErrNotFound
+	}
+	return f.cat, nil
 }
-func (f *fakeCatRepo) CreateCategory(_ context.Context, n, c string) (*domain.Category, error) {
-	return &domain.Category{Name: n, Color: c}, nil
+func (f *fakeCatRepo) CreateCategory(_ context.Context, n, c, t string) (*domain.Category, error) {
+	f.savedType = t
+	return &domain.Category{Name: n, Color: c, Type: t}, nil
 }
-func (f *fakeCatRepo) UpdateCategory(_ context.Context, id int64, n, c string) (*domain.Category, error) {
-	return &domain.Category{ID: id, Name: n, Color: c}, nil
+func (f *fakeCatRepo) UpdateCategory(_ context.Context, id int64, n, c, t string) (*domain.Category, error) {
+	f.savedType = t
+	return &domain.Category{ID: id, Name: n, Color: c, Type: t}, nil
+}
+func (f *fakeCatRepo) CategoryHasEntries(context.Context, int64) (bool, error) {
+	return f.hasEntries, nil
 }
 func (f *fakeCatRepo) DeleteCategory(context.Context, int64) error { return nil }
 func (f *fakeCatRepo) CreateSubcategory(_ context.Context, cid int64, n string) (*domain.Subcategory, error) {
@@ -161,17 +179,116 @@ func TestListValidation(t *testing.T) {
 func TestCategoryService(t *testing.T) {
 	svc := NewCategoryService(&fakeCatRepo{exists: false})
 	ctx := context.Background()
-	if _, err := svc.CreateCategory(ctx, "  ", ""); err == nil {
+	if _, err := svc.CreateCategory(ctx, "  ", "", ""); err == nil {
 		t.Error("blank name should fail")
 	}
-	if _, err := svc.CreateCategory(ctx, "Food", "red"); err == nil {
+	if _, err := svc.CreateCategory(ctx, "Food", "red", ""); err == nil {
 		t.Error("bad colour should fail")
 	}
-	c, err := svc.CreateCategory(ctx, " Food ", "")
+	c, err := svc.CreateCategory(ctx, " Food ", "", "")
 	if err != nil || c.Name != "Food" || c.Color != DefaultColor {
 		t.Errorf("got %+v, %v", c, err)
 	}
 	if _, err := svc.CreateSubcategory(ctx, 1, "x"); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("want ErrNotFound for missing category, got %v", err)
+	}
+}
+
+func TestCategoryTypeOnCreate(t *testing.T) {
+	repo := &fakeCatRepo{}
+	svc := NewCategoryService(repo)
+	ctx := context.Background()
+	if c, err := svc.CreateCategory(ctx, "Misc", "", ""); err != nil || c.Type != domain.TypeExpense {
+		t.Errorf("default type should be EXPENSE: %+v %v", c, err)
+	}
+	for _, typ := range []string{domain.TypeIncome, domain.TypeExpense, domain.TypeInvestment} {
+		if _, err := svc.CreateCategory(ctx, "X", "", typ); err != nil || repo.savedType != typ {
+			t.Errorf("%s: %v (saved %q)", typ, err, repo.savedType)
+		}
+	}
+	_, err := svc.CreateCategory(ctx, "X", "", "SAVINGS")
+	fields(t, err)
+	if _, ok := fields(t, err)["type"]; !ok {
+		t.Error("invalid type should be a field error")
+	}
+}
+
+func TestCategoryTypeChangeRules(t *testing.T) {
+	ctx := context.Background()
+	cur := func() *domain.Category { return &domain.Category{ID: 1, Name: "Salary", Type: domain.TypeIncome} }
+
+	// omitted type keeps the current one, even when entries exist
+	repo := &fakeCatRepo{cat: cur(), hasEntries: true}
+	if _, err := NewCategoryService(repo).UpdateCategory(ctx, 1, "Salary", "", ""); err != nil || repo.savedType != domain.TypeIncome {
+		t.Errorf("keep type: %v saved=%q", err, repo.savedType)
+	}
+	// same type with entries is fine
+	if _, err := NewCategoryService(repo).UpdateCategory(ctx, 1, "Salary", "", domain.TypeIncome); err != nil {
+		t.Errorf("same type: %v", err)
+	}
+	// changing with entries is a conflict carrying a message
+	_, err := NewCategoryService(repo).UpdateCategory(ctx, 1, "Salary", "", domain.TypeExpense)
+	var ce *domain.ConflictError
+	if !errors.Is(err, domain.ErrConflict) || !errors.As(err, &ce) || ce.Msg == "" {
+		t.Errorf("want ConflictError, got %v", err)
+	}
+	// changing without entries is allowed
+	repo = &fakeCatRepo{cat: cur()}
+	if _, err := NewCategoryService(repo).UpdateCategory(ctx, 1, "Salary", "", domain.TypeInvestment); err != nil || repo.savedType != domain.TypeInvestment {
+		t.Errorf("change without entries: %v", err)
+	}
+	// invalid type and missing category
+	fields(t, func() error { _, e := NewCategoryService(repo).UpdateCategory(ctx, 1, "S", "", "BAD"); return e }())
+	if _, err := NewCategoryService(&fakeCatRepo{}).UpdateCategory(ctx, 9, "S", "", ""); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("missing: %v", err)
+	}
+}
+
+func TestSummaryScopes(t *testing.T) {
+	repo := &fakeExpenseRepo{totals: domain.Totals{Income: 100000, Expense: 40000, Investment: 20000}}
+	svc := NewExpenseService(repo, &fakeCatRepo{})
+	cat := int64(7)
+	from := d(2026, 12, 5)
+	got, err := svc.Summary(context.Background(), domain.ExpenseFilter{CategoryID: &cat, DateFrom: &from}, d(2026, 12, 26))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.totalsFilters) != 3 {
+		t.Fatalf("expected 3 queries, got %d", len(repo.totalsFilters))
+	}
+	ytd, month, filtered := repo.totalsFilters[0], repo.totalsFilters[1], repo.totalsFilters[2]
+	if !ytd.DateFrom.Equal(d(2026, 1, 1)) || !ytd.DateTo.Equal(d(2026, 12, 26)) || ytd.CategoryID != nil {
+		t.Errorf("ytd filter: %+v", ytd)
+	}
+	if !month.DateFrom.Equal(d(2026, 12, 1)) || !month.DateTo.Equal(d(2026, 12, 31)) || month.CategoryID != nil {
+		t.Errorf("month filter: %+v", month)
+	}
+	if filtered.CategoryID == nil || *filtered.CategoryID != 7 || !filtered.DateFrom.Equal(from) {
+		t.Errorf("filtered scope must carry the caller's filters: %+v", filtered)
+	}
+	if got.Filtered.Savings() != 60000 {
+		t.Errorf("savings = income - expense: %d", got.Filtered.Savings())
+	}
+}
+
+func TestSummaryMonthEnds(t *testing.T) {
+	repo := &fakeExpenseRepo{}
+	svc := NewExpenseService(repo, &fakeCatRepo{})
+	_, _ = svc.Summary(context.Background(), domain.ExpenseFilter{}, d(2028, 2, 10)) // leap year
+	if m := repo.totalsFilters[1]; !m.DateTo.Equal(d(2028, 2, 29)) {
+		t.Errorf("leap February ends %v", m.DateTo)
+	}
+}
+
+func TestSummaryValidatesFilter(t *testing.T) {
+	svc := NewExpenseService(&fakeExpenseRepo{}, &fakeCatRepo{})
+	from, to := d(2026, 3, 1), d(2026, 1, 1)
+	_, err := svc.Summary(context.Background(), domain.ExpenseFilter{DateFrom: &from, DateTo: &to}, d(2026, 6, 1))
+	fields(t, err)
+}
+
+func TestSavingsCanBeNegative(t *testing.T) {
+	if s := (domain.Totals{Income: 100, Expense: 250, Investment: 50}).Savings(); s != -150 {
+		t.Errorf("got %d", s)
 	}
 }

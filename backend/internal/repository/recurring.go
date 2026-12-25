@@ -58,12 +58,12 @@ func (r *RecurringRepo) Get(ctx context.Context, id int64) (*domain.RecurringExp
 	var re domain.RecurringExpense
 	err := r.pool.QueryRow(ctx, `
 SELECT r.id, r.frequency, r.start_date, r.occurrences, r.payment_method, r.amount_paise,
-       c.id, c.name, c.color, s.id, s.name, r.description, r.created_at, r.updated_at
+       c.id, c.name, c.color, c.type, s.id, s.name, r.description, r.created_at, r.updated_at
 FROM recurring_expenses r
 JOIN categories c ON c.id = r.category_id
 JOIN subcategories s ON s.id = r.subcategory_id
 WHERE r.id = $1`, id).Scan(&re.ID, &re.Frequency, &re.StartDate, &re.Occurrences, &re.PaymentMethod, &re.AmountPaise,
-		&re.Category.ID, &re.Category.Name, &re.Category.Color, &re.Subcategory.ID, &re.Subcategory.Name,
+		&re.Category.ID, &re.Category.Name, &re.Category.Color, &re.Category.Type, &re.Subcategory.ID, &re.Subcategory.Name,
 		&re.Description, &re.CreatedAt, &re.UpdatedAt)
 	if err != nil {
 		return nil, mapErr(err)

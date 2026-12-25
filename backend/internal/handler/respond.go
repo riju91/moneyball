@@ -35,6 +35,11 @@ func writeError(w http.ResponseWriter, log *slog.Logger, err error) {
 	case errors.Is(err, domain.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, errorBody{errorDetail{Code: "NOT_FOUND", Message: "resource not found"}})
 	case errors.Is(err, domain.ErrConflict):
+		var ce *domain.ConflictError
+		if errors.As(err, &ce) {
+			writeJSON(w, http.StatusConflict, errorBody{errorDetail{Code: "CONFLICT", Message: ce.Msg}})
+			return
+		}
 		writeJSON(w, http.StatusConflict, errorBody{errorDetail{Code: "CONFLICT", Message: "operation conflicts with existing data (duplicate name or resource in use)"}})
 	default:
 		log.Error("internal error", "err", err)

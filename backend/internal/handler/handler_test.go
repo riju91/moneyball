@@ -13,9 +13,11 @@ import (
 )
 
 type fakeExpenses struct {
-	in     domain.ExpenseInput
-	filter domain.ExpenseFilter
-	err    error
+	summaryToday  time.Time
+	summaryFilter domain.ExpenseFilter
+	in            domain.ExpenseInput
+	filter        domain.ExpenseFilter
+	err           error
 }
 
 func (f *fakeExpenses) Create(_ context.Context, in domain.ExpenseInput) (*domain.Expense, error) {
@@ -34,6 +36,17 @@ func (f *fakeExpenses) Get(_ context.Context, id int64) (*domain.Expense, error)
 }
 func (f *fakeExpenses) Update(ctx context.Context, id int64, in domain.ExpenseInput) (*domain.Expense, error) {
 	return f.Create(ctx, in)
+}
+func (f *fakeExpenses) Summary(_ context.Context, fl domain.ExpenseFilter, today time.Time) (*domain.Summary, error) {
+	f.summaryFilter, f.summaryToday = fl, today
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &domain.Summary{
+		YTD:      domain.Totals{Income: 1000000, Expense: 250050, Investment: 100000},
+		Month:    domain.Totals{Income: 500000, Expense: 600000},
+		Filtered: domain.Totals{Expense: 12345},
+	}, nil
 }
 func (f *fakeExpenses) Delete(context.Context, int64) error { return f.err }
 func (f *fakeExpenses) List(_ context.Context, fl domain.ExpenseFilter) (*domain.ExpensePage, error) {

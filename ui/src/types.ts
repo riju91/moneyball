@@ -1,4 +1,6 @@
-export interface Ref { id: number; name: string; color?: string }
+export type CategoryType = "INCOME" | "EXPENSE" | "INVESTMENT";
+
+export interface Ref { id: number; name: string; color?: string; type?: CategoryType }
 
 export interface Expense {
   id: number;
@@ -21,7 +23,7 @@ export interface ExpensePayload {
 }
 
 export interface Subcategory { id: number; categoryId: number; name: string }
-export interface Category { id: number; name: string; color: string; subcategories: Subcategory[] }
+export interface Category { id: number; name: string; color: string; type: CategoryType; subcategories: Subcategory[] }
 
 export interface ExpensePage {
   items: Expense[];
@@ -63,3 +65,6 @@ export interface Recurring {
   description: string;
   expenses: Expense[];
 }
+
+export interface Totals { income: number; expense: number; investment: number; savings: number }
+export interface Summary { ytd: Totals; month: Totals; filtered: Totals }
