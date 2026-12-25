@@ -109,3 +109,5 @@ input[type=color] { padding: 2px; height: 42px; width: 56px; cursor: pointer; }
 .link-btn { background: none; border: 0; color: var(--p1); font-weight: 700; cursor: pointer; font: inherit; padding: 4px 8px; border-radius: 8px; }
 .link-btn:hover { background: #eeedfb; }
 .link-btn.del { color: var(--bad); } .link-btn.del:hover { background: #fee2e2; }
+.series-length { margin-top: 6px; }
+.series-length.grid { grid-template-columns: 1fr 1fr; gap: 12px; }

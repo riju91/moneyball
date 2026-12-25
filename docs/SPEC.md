@@ -173,3 +173,12 @@ The subcategory dropdown has a "+ Add new subcategory…" option; choosing it re
 
 ### 14.3 Category management page
 New `/categories` page (nav link "Categories") with full CRUD for categories (name, colour) and subcategories. Backend adds `GET /categories/{id}` to the existing category/subcategory endpoints. Deleting a category that still has subcategories, or either kind that is used by expenses/series, returns 409 and the UI shows the reason.
+
+### 14.4 Series length: end date, extending and shrinking (v1.2)
+- **Creating:** supply **exactly one** of `occurrences` (2–52) or `endDate`. With `endDate`, entries are generated for every scheduled date on or before it (so the last entry is the last scheduled date ≤ `endDate`). Rules: `endDate` must be no more than **2 years after `startDate`**, must yield at least 2 entries, and — because the 52-entry cap still applies — must yield at most 52 (a weekly series therefore can't actually span the full 2 years; a monthly one can, up to 25 entries). Supplying both or neither is a 400.
+- **Editing the series:** `PUT /recurring-expenses/{id}` keeps the bulk field edit (amount, category, subcategory, payment method, description — applied to all entries) and additionally accepts **optionally one of** `occurrences` or `endDate` to resize the series using the same rules (relative to the series' original `startDate`/`frequency`):
+  - *Increase:* new entries are appended for the new scheduled dates after the series' current last scheduled date, with the (just-updated) template values.
+  - *Decrease:* every entry of the series dated after the new last scheduled date is deleted.
+  - Entries the user already deleted individually are not recreated; below 2 entries is rejected (delete the series instead).
+- Series responses include the derived `endDate` (last scheduled date for the current `occurrences`).
+- UI: the *Add* form offers "Ends: after N times | on date" (end date input limited to start + 2 years); the series banner on an entry's edit page has the same control to change the length, with a note of how many entries will be added/removed.

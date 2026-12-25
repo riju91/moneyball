@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDate, formatRupees, occurrenceDates, paymentLabel, validateExpense } from "./format";
+import { formatDate, formatRupees, maxEndDate, occurrenceDates, occurrencesUntil, paymentLabel, resolveLength, validateExpense } from "./format";
 
 describe("formatting", () => {
   it("uses Indian digit grouping", () => {
@@ -31,11 +31,41 @@ describe("validateExpense", () => {
 
 describe("recurring", () => {
   const ok = { date: "2026-01-01", amount: "10", categoryId: "1", subcategoryId: "2" };
+  const count = (n: string, frequency: "WEEKLY" | "MONTHLY" = "MONTHLY") => ({ mode: "count" as const, occurrences: n, endDate: "", frequency });
+  const until = (endDate: string, frequency: "WEEKLY" | "MONTHLY" = "MONTHLY") => ({ mode: "date" as const, occurrences: "", endDate, frequency });
+
   it.each(["2", "12", "52"])("accepts %s occurrences", (n) => {
-    expect(validateExpense({ ...ok, recurring: { occurrences: n } })).toEqual({});
+    expect(validateExpense({ ...ok, recurring: count(n) })).toEqual({});
   });
   it.each(["1", "0", "53", "100", "", "abc", "2.5", "-3"])("rejects %s occurrences", (n) => {
-    expect(validateExpense({ ...ok, recurring: { occurrences: n } }).occurrences).toBeTruthy();
+    expect(validateExpense({ ...ok, recurring: count(n) }).occurrences).toBeTruthy();
+  });
+
+  it("accepts an end date within 2 years", () => {
+    expect(validateExpense({ ...ok, recurring: until("2026-06-01") })).toEqual({});
+    expect(validateExpense({ ...ok, recurring: until("2028-01-01") })).toEqual({}); // exactly 2 years, monthly
+  });
+  it.each([["", "required"], ["2028-01-02", "2 years"], ["2025-12-01", "on or after"], ["2026-01-01", "on or after"], ["2026-01-31", "on or after"]])(
+    "rejects end date %s", (end, msg) => {
+      expect(validateExpense({ ...ok, recurring: until(end) }).endDate?.toLowerCase()).toContain(msg.toLowerCase());
+    });
+  it("rejects a weekly end date that would exceed 52 entries", () => {
+    expect(validateExpense({ ...ok, recurring: until("2027-01-01", "WEEKLY") }).endDate).toMatch(/more than 52/);
+    expect(validateExpense({ ...ok, recurring: until("2026-12-24", "WEEKLY") })).toEqual({}); // 52 entries
+  });
+
+  it("resolves lengths", () => {
+    expect(resolveLength("2026-01-31", until("2026-05-15"))).toEqual({ count: 4 });
+    expect(resolveLength("2026-01-31", count("7")).count).toBe(7);
+  });
+  it("max end date is 2 years out, clamped for leap days", () => {
+    expect(maxEndDate("2026-03-15")).toBe("2028-03-15");
+    expect(maxEndDate("2028-02-29")).toBe("2030-02-28");
+  });
+  it("counts occurrences until a date like the backend", () => {
+    expect(occurrencesUntil("2026-01-01", "WEEKLY", "2026-01-29")).toBe(5);
+    expect(occurrencesUntil("2026-01-01", "WEEKLY", "2026-01-28")).toBe(4);
+    expect(occurrencesUntil("2027-01-31", "MONTHLY", "2027-02-28")).toBe(2);
   });
   it("previews weekly dates", () => {
     expect(occurrenceDates("2026-12-28", "WEEKLY", 3)).toEqual(["2026-12-28", "2027-01-04", "2027-01-11"]);

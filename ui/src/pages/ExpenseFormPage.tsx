@@ -3,7 +3,8 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { useToast } from "../components/Toast";
 import SubcategorySelect from "../components/SubcategorySelect";
-import { formatDate, MAX_OCCURRENCES, MIN_OCCURRENCES, occurrenceDates, paymentLabel, todayISO, validateExpense } from "../format";
+import SeriesLength from "../components/SeriesLength";
+import { formatDate, resolveLength, paymentLabel, todayISO, validateExpense, type LengthInput } from "../format";
 import type { Category, Frequency, Recurring } from "../types";
 
 export default function ExpenseFormPage() {
@@ -29,7 +30,8 @@ export default function ExpenseFormPage() {
   // recurring (add page) / series info (edit page)
   const [repeat, setRepeat] = useState(false);
   const [frequency, setFrequency] = useState<Frequency>("MONTHLY");
-  const [occurrences, setOccurrences] = useState("12");
+  const [length, setLength] = useState<LengthInput>({ mode: "count", occurrences: "12", endDate: "", frequency: "MONTHLY" });
+  const [seriesLength, setSeriesLength] = useState<LengthInput | null>(null);
   const [series, setSeries] = useState<Recurring | null>(null);
 
   useEffect(() => {
@@ -44,7 +46,10 @@ export default function ExpenseFormPage() {
           setCategoryId(String(exp.category.id));
           setSubcategoryId(String(exp.subcategory.id));
           setDescription(exp.description);
-          if (exp.recurringExpenseId) api.getRecurring(exp.recurringExpenseId).then(setSeries).catch(() => {});
+          if (exp.recurringExpenseId) api.getRecurring(exp.recurringExpenseId).then((sr) => {
+            setSeries(sr);
+            setSeriesLength({ mode: "count", occurrences: String(sr.occurrences), endDate: sr.endDate, frequency: sr.frequency });
+          }).catch(() => {});
         }
       })
       .catch((e: Error) => setLoadError(e instanceof ApiError && e.status === 404 ? "This expense no longer exists." : e.message))
@@ -53,7 +58,7 @@ export default function ExpenseFormPage() {
 
   async function onSubmit(ev: FormEvent) {
     ev.preventDefault();
-    const v = validateExpense({ date, amount, categoryId, subcategoryId, recurring: repeat ? { occurrences } : undefined });
+    const v = validateExpense({ date, amount, categoryId, subcategoryId, recurring: repeat ? { ...length, frequency } : undefined });
     setErrors(v);
     if (Object.keys(v).length) return;
     setSaving(true);
@@ -63,9 +68,11 @@ export default function ExpenseFormPage() {
     };
     try {
       if (id) await api.updateExpense(id, payload);
-      else if (repeat) await api.createRecurring({ ...payload, startDate: date, frequency, occurrences: Number(occurrences) });
+      else if (repeat) {
+        await api.createRecurring({ ...payload, startDate: date, frequency, ...(length.mode === "count" ? { occurrences: Number(length.occurrences) } : { endDate: length.endDate }) });
+      }
       else await api.createExpense(payload);
-      toast("success", editing ? "Expense updated" : repeat ? `${occurrences} recurring expenses added` : "Expense added");
+      toast("success", editing ? "Expense updated" : repeat ? `Recurring expenses added` : "Expense added");
       navigate(back);
     } catch (e) {
       if (e instanceof ApiError && Object.keys(e.fields).length) setErrors(e.fields);
@@ -80,15 +87,22 @@ export default function ExpenseFormPage() {
     categoryId: Number(categoryId), subcategoryId: Number(subcategoryId), description: description.trim(),
   });
 
+  const seriesResolved = series && seriesLength ? resolveLength(series.startDate, seriesLength) : {};
+  const seriesChange = series && seriesResolved.count !== undefined ? seriesResolved.count - series.occurrences : 0;
+
   async function onApplyToSeries() {
-    if (!series) return;
+    if (!series || !seriesLength) return;
     const v = validateExpense({ date, amount, categoryId, subcategoryId });
     delete v.date;
+    if (seriesResolved.error) v[seriesLength.mode === "count" ? "occurrences" : "endDate"] = seriesResolved.error;
     setErrors(v);
     if (Object.keys(v).length) return;
-    if (!window.confirm(`Apply amount, category, subcategory, payment method and description to all ${series.expenses.length} entries in this series? Individual edits to these fields will be overwritten.`)) return;
+    const resizeNote = seriesChange > 0 ? ` ${seriesChange} new entries will be added.` : seriesChange < 0 ? ` ${-seriesChange} entries (the latest ones) will be removed.` : "";
+    if (!window.confirm(`Apply amount, category, subcategory, payment method and description to all ${series.expenses.length} entries in this series? Individual edits to these fields will be overwritten.${resizeNote}`)) return;
     try {
-      await api.updateRecurring(series.id, shared());
+      const resize = seriesChange === 0 ? {}
+        : seriesLength.mode === "count" ? { occurrences: Number(seriesLength.occurrences) } : { endDate: seriesLength.endDate };
+      await api.updateRecurring(series.id, { ...shared(), ...resize });
       toast("success", "Series updated");
       navigate(back);
     } catch (e) {
@@ -109,10 +123,6 @@ export default function ExpenseFormPage() {
   }
 
   async function reloadCategories() { setCategories(await api.categories()); }
-
-  const preview = repeat && !errors.occurrences && /^\d+$/.test(occurrences)
-    && Number(occurrences) >= MIN_OCCURRENCES && Number(occurrences) <= MAX_OCCURRENCES
-    ? occurrenceDates(date, frequency, Number(occurrences)) : [];
 
   async function onDelete() {
     if (!id || !window.confirm("Delete this expense? This cannot be undone.")) return;
@@ -136,6 +146,14 @@ export default function ExpenseFormPage() {
         <div className="series-banner" role="note">
           <strong>🔁 Part of a {series.frequency.toLowerCase()} recurring expense</strong>
           <span>{series.expenses.length} entries, {formatDate(series.expenses[0]?.date ?? series.startDate)} → {formatDate(series.expenses[series.expenses.length - 1]?.date ?? series.startDate)}. "Save changes" only changes this entry.</span>
+          {seriesLength && (
+            <span className="series-length grid">
+              <SeriesLength startDate={series.startDate} value={seriesLength} onChange={setSeriesLength} errors={errors} />
+              {seriesChange !== 0 && <p className="preview">
+                {seriesChange > 0 ? `${seriesChange} entries will be added` : `${-seriesChange} entries will be removed`} when you apply to all entries.
+              </p>}
+            </span>
+          )}
           <span className="series-actions">
             <button type="button" className="btn ghost sm" onClick={onApplyToSeries}>Apply form values to all entries</button>
             <button type="button" className="btn danger sm" onClick={onDeleteSeries}>Delete entire series</button>
@@ -180,20 +198,12 @@ export default function ExpenseFormPage() {
           {repeat && (
             <div className="grid repeat-fields">
               <Field label="Frequency" required error={errors.frequency}>
-                <select value={frequency} onChange={(e) => setFrequency(e.target.value as Frequency)}>
+                <select value={frequency} onChange={(e) => { setFrequency(e.target.value as Frequency); setLength({ ...length, frequency: e.target.value as Frequency }); }}>
                   <option value="WEEKLY">Weekly</option>
                   <option value="MONTHLY">Monthly</option>
                 </select>
               </Field>
-              <Field label={`Number of times (${MIN_OCCURRENCES}–${MAX_OCCURRENCES})`} required error={errors.occurrences}>
-                <input inputMode="numeric" value={occurrences} onChange={(e) => setOccurrences(e.target.value)} />
-              </Field>
-              {preview.length > 0 && (
-                <p className="preview">
-                  Adds {preview.length} entries: {formatDate(preview[0])}, {formatDate(preview[1])}
-                  {preview.length > 3 && ", …"}{preview.length > 2 && `, ${formatDate(preview[preview.length - 1])}`}
-                </p>
-              )}
+              <SeriesLength startDate={date} value={{ ...length, frequency }} onChange={(l) => setLength(l)} errors={errors} />
             </div>
           )}
         </div>

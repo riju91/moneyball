@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -54,6 +54,33 @@ describe("recurring expense form", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it("submits a series that ends on a date", async () => {
+    const create = vi.spyOn(api, "createRecurring").mockResolvedValue({} as Recurring);
+    renderAt("/expenses/new");
+    await screen.findByRole("heading", { name: "Add expense" });
+    await fillBasics();
+    await userEvent.click(screen.getByLabelText("Repeat this expense"));
+    await userEvent.selectOptions(screen.getByDisplayValue("After a number of times"), "date");
+    expect(screen.queryByLabelText("Number of times")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2027-03-01" } });
+    await userEvent.click(screen.getByRole("button", { name: "Add recurring expenses" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ endDate: "2027-03-01" })));
+    expect(create.mock.calls[0][0]).not.toHaveProperty("occurrences");
+  });
+
+  it("rejects an end date more than 2 years after the start", async () => {
+    const create = vi.spyOn(api, "createRecurring");
+    renderAt("/expenses/new");
+    await screen.findByRole("heading", { name: "Add expense" });
+    await fillBasics();
+    await userEvent.click(screen.getByLabelText("Repeat this expense"));
+    await userEvent.selectOptions(screen.getByDisplayValue("After a number of times"), "date");
+    fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2099-01-01" } });
+    await userEvent.click(screen.getByRole("button", { name: "Add recurring expenses" }));
+    expect(await screen.findByText(/within 2 years/)).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it("submits a recurring series", async () => {
     const create = vi.spyOn(api, "createRecurring").mockResolvedValue({} as Recurring);
     renderAt("/expenses/new");
@@ -87,7 +114,7 @@ describe("series entries", () => {
     subcategory: { id: 10, name: "Dining" }, description: "Gym", recurringExpenseId: 9,
   };
   const series: Recurring = {
-    id: 9, frequency: "MONTHLY", startDate: "2026-03-04", occurrences: 3, paymentMethod: "UPI", amount: 10,
+    id: 9, frequency: "MONTHLY", startDate: "2026-03-04", endDate: "2026-05-04", occurrences: 3, paymentMethod: "UPI", amount: 10,
     category: { id: 1, name: "Food" }, subcategory: { id: 10, name: "Dining" }, description: "Gym",
     expenses: [entry, { ...entry, id: 6 }, { ...entry, id: 7 }],
   };
@@ -102,6 +129,50 @@ describe("series entries", () => {
     expect(await screen.findByText(/Part of a monthly recurring expense/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Apply form values to all entries" }));
     await waitFor(() => expect(bulk).toHaveBeenCalledWith(9, expect.objectContaining({ amount: "10.00", categoryId: 1, subcategoryId: 10 })));
+  });
+
+  it("changes the series length (more entries) together with the bulk edit", async () => {
+    const bulk = vi.spyOn(api, "updateRecurring").mockResolvedValue(series);
+    renderAt("/expenses/5/edit");
+    const times = await screen.findByLabelText("Number of times");
+    expect(times).toHaveValue("3");
+    await userEvent.clear(times);
+    await userEvent.type(times, "8");
+    expect(screen.getByText(/5 entries will be added/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Apply form values to all entries" }));
+    await waitFor(() => expect(bulk).toHaveBeenCalledWith(9, expect.objectContaining({ occurrences: 8 })));
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("5 new entries will be added"));
+  });
+
+  it("shrinks the series by end date", async () => {
+    const bulk = vi.spyOn(api, "updateRecurring").mockResolvedValue(series);
+    renderAt("/expenses/5/edit");
+    await userEvent.selectOptions(await screen.findByDisplayValue("After a number of times"), "date");
+    fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2026-04-04" } });
+    expect(screen.getByText(/1 entries will be removed/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Apply form values to all entries" }));
+    await waitFor(() => expect(bulk).toHaveBeenCalledWith(9, expect.objectContaining({ endDate: "2026-04-04" })));
+    expect(bulk.mock.calls[0][1]).not.toHaveProperty("occurrences");
+  });
+
+  it("does not send length fields when the length is unchanged", async () => {
+    const bulk = vi.spyOn(api, "updateRecurring").mockResolvedValue(series);
+    renderAt("/expenses/5/edit");
+    await userEvent.click(await screen.findByRole("button", { name: "Apply form values to all entries" }));
+    await waitFor(() => expect(bulk).toHaveBeenCalled());
+    expect(bulk.mock.calls[0][1]).not.toHaveProperty("occurrences");
+    expect(bulk.mock.calls[0][1]).not.toHaveProperty("endDate");
+  });
+
+  it("blocks an invalid new length (over 52)", async () => {
+    const bulk = vi.spyOn(api, "updateRecurring");
+    renderAt("/expenses/5/edit");
+    const times = await screen.findByLabelText("Number of times");
+    await userEvent.clear(times);
+    await userEvent.type(times, "60");
+    await userEvent.click(screen.getByRole("button", { name: "Apply form values to all entries" }));
+    expect(await screen.findByText("Must be between 2 and 52")).toBeInTheDocument();
+    expect(bulk).not.toHaveBeenCalled();
   });
 
   it("deletes the entire series", async () => {

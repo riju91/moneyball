@@ -42,16 +42,19 @@ export interface ListFilters {
 
 export type Frequency = "WEEKLY" | "MONTHLY";
 
-export interface RecurringPayload extends ExpensePayload {
+/** Series length: provide exactly one of occurrences or endDate. */
+export interface SeriesLength { occurrences?: number; endDate?: string }
+
+export interface RecurringPayload extends ExpensePayload, SeriesLength {
   startDate: string;
   frequency: Frequency;
-  occurrences: number;
 }
 
 export interface Recurring {
   id: number;
   frequency: Frequency;
   startDate: string;
+  endDate: string;
   occurrences: number;
   paymentMethod: string | null;
   amount: number;

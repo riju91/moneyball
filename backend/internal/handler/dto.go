@@ -132,12 +132,26 @@ type subcategoryRequest struct {
 type recurringRequest struct {
 	StartDate     string      `json:"startDate"`
 	Frequency     string      `json:"frequency"`
-	Occurrences   int         `json:"occurrences"`
+	Occurrences   *int        `json:"occurrences"`
+	EndDate       string      `json:"endDate"`
 	PaymentMethod *string     `json:"paymentMethod"`
 	Amount        json.Number `json:"amount"`
 	CategoryID    int64       `json:"categoryId"`
 	SubcategoryID int64       `json:"subcategoryId"`
 	Description   string      `json:"description"`
+}
+
+// parseOptionalDate parses an optional YYYY-MM-DD field (blank = absent).
+func parseOptionalDate(ve *domain.ValidationError, field, v string) *time.Time {
+	if v == "" {
+		return nil
+	}
+	d, err := time.Parse(dateLayout, v)
+	if err != nil {
+		ve.Add(field, "date must be in YYYY-MM-DD format")
+		return nil
+	}
+	return &d
 }
 
 func (r recurringRequest) toInput() (domain.RecurringInput, *domain.ValidationError) {
@@ -147,7 +161,8 @@ func (r recurringRequest) toInput() (domain.RecurringInput, *domain.ValidationEr
 		delete(ve.Fields, "date")
 		ve.Add("startDate", v)
 	}
-	return domain.RecurringInput{ExpenseInput: base, Frequency: r.Frequency, Occurrences: r.Occurrences}, ve
+	end := parseOptionalDate(ve, "endDate", r.EndDate)
+	return domain.RecurringInput{ExpenseInput: base, Frequency: r.Frequency, Occurrences: r.Occurrences, EndDate: end}, ve
 }
 
 type recurringUpdateRequest struct {
@@ -156,20 +171,25 @@ type recurringUpdateRequest struct {
 	CategoryID    int64       `json:"categoryId"`
 	SubcategoryID int64       `json:"subcategoryId"`
 	Description   string      `json:"description"`
+	Occurrences   *int        `json:"occurrences"`
+	EndDate       string      `json:"endDate"`
 }
 
 func (r recurringUpdateRequest) toUpdate() (domain.RecurringUpdate, *domain.ValidationError) {
 	// reuse expense parsing with a throwaway date; the date is not part of a bulk edit
 	base, ve := expenseRequest{Date: "2000-01-01", PaymentMethod: r.PaymentMethod, Amount: r.Amount,
 		CategoryID: r.CategoryID, SubcategoryID: r.SubcategoryID, Description: r.Description}.toInput()
+	end := parseOptionalDate(ve, "endDate", r.EndDate)
 	return domain.RecurringUpdate{PaymentMethod: base.PaymentMethod, AmountPaise: base.AmountPaise,
-		CategoryID: base.CategoryID, SubcategoryID: base.SubcategoryID, Description: base.Description}, ve
+		CategoryID: base.CategoryID, SubcategoryID: base.SubcategoryID, Description: base.Description,
+		Occurrences: r.Occurrences, EndDate: end}, ve
 }
 
 type recurringResponse struct {
 	ID            int64             `json:"id"`
 	Frequency     string            `json:"frequency"`
 	StartDate     string            `json:"startDate"`
+	EndDate       string            `json:"endDate"`
 	Occurrences   int               `json:"occurrences"`
 	PaymentMethod *string           `json:"paymentMethod"`
 	Amount        Rupees            `json:"amount"`
@@ -184,6 +204,7 @@ type recurringResponse struct {
 func toRecurringResponse(r *domain.RecurringExpense) recurringResponse {
 	out := recurringResponse{
 		ID: r.ID, Frequency: r.Frequency, StartDate: r.StartDate.Format(dateLayout), Occurrences: r.Occurrences,
+		EndDate:       domain.OccurrenceDate(r.StartDate, r.Frequency, r.Occurrences-1).Format(dateLayout),
 		PaymentMethod: r.PaymentMethod, Amount: Rupees(r.AmountPaise), Category: r.Category, Subcategory: r.Subcategory,
 		Description: r.Description, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		Expenses: make([]expenseResponse, 0, len(r.Expenses)),

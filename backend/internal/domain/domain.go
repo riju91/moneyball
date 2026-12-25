@@ -144,28 +144,41 @@ type RecurringExpense struct {
 }
 
 // RecurringInput creates a series; ExpenseInput.Date is the start date.
+// Exactly one of Occurrences or EndDate must be set.
 type RecurringInput struct {
 	ExpenseInput
 	Frequency   string
-	Occurrences int
+	Occurrences *int
+	EndDate     *time.Time
 }
 
 // RecurringUpdate holds the fields editable in bulk (applied to every entry).
+// Optionally one of Occurrences/EndDate resizes the series.
 type RecurringUpdate struct {
 	PaymentMethod *string
 	AmountPaise   int64
 	CategoryID    int64
 	SubcategoryID int64
 	Description   string
+	Occurrences   *int
+	EndDate       *time.Time
+}
+
+// ResizePlan describes how a series changes length. The zero value means "unchanged".
+type ResizePlan struct {
+	Occurrences int         // new total (0 = unchanged)
+	AddDates    []time.Time // entries to append
+	DeleteAfter *time.Time  // delete entries dated after this
 }
 
 // RecurringRepository persists recurring series and their entries.
 type RecurringRepository interface {
 	// Create stores the series and one expense per date, atomically.
+	// The series' occurrence count is len(dates).
 	Create(ctx context.Context, in RecurringInput, dates []time.Time) (*RecurringExpense, error)
 	Get(ctx context.Context, id int64) (*RecurringExpense, error)
-	// Update applies the bulk edit to the series and all its entries.
-	Update(ctx context.Context, id int64, in RecurringUpdate) (*RecurringExpense, error)
+	// Update applies the bulk edit to the series and all its entries, then resizes per plan.
+	Update(ctx context.Context, id int64, in RecurringUpdate, plan ResizePlan) (*RecurringExpense, error)
 	// Delete removes the series and all its entries.
 	Delete(ctx context.Context, id int64) error
 }

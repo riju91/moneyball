@@ -23,13 +23,24 @@ export const paymentLabel = (m: string | null) =>
 
 const AMOUNT_RE = /^\d+(\.\d{1,2})?$/;
 
+export type LengthMode = "count" | "date";
+
+/** How a series ends: after N entries, or on a date. */
+export interface LengthInput {
+  mode: LengthMode;
+  occurrences: string;
+  endDate: string;
+  frequency: "WEEKLY" | "MONTHLY";
+}
+
 export interface FormValues {
   date: string; amount: string; categoryId: string; subcategoryId: string;
   /** present only when "repeat" is ticked */
-  recurring?: { occurrences: string };
+  recurring?: LengthInput;
 }
 
 export const MAX_OCCURRENCES = 52;
+export const MAX_SERIES_YEARS = 2;
 export const MIN_OCCURRENCES = 2;
 
 /** Mirrors the backend's date generation so the UI can preview it. */
@@ -57,11 +68,53 @@ export function validateExpense(v: FormValues): Record<string, string> {
   else if (Number(v.amount) <= 0) e.amount = "Amount must be greater than 0";
   if (!v.categoryId) e.categoryId = "Category is required";
   if (!v.subcategoryId) e.subcategoryId = "Subcategory is required";
-  if (v.recurring) {
-    const n = v.recurring.occurrences.trim();
-    if (!/^\d+$/.test(n)) e.occurrences = "Enter a whole number";
-    else if (Number(n) < MIN_OCCURRENCES || Number(n) > MAX_OCCURRENCES)
-      e.occurrences = `Must be between ${MIN_OCCURRENCES} and ${MAX_OCCURRENCES}`;
+  if (v.recurring && v.date) {
+    const r = resolveLength(v.date, v.recurring);
+    if (r.error) e[v.recurring.mode === "count" ? "occurrences" : "endDate"] = r.error;
   }
   return e;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const iso = (y: number, m: number, d: number) => `${y}-${pad(m)}-${pad(d)}`;
+
+/** Adds whole months to an ISO date, clamping the day to the month length. */
+function addMonths(startISO: string, months: number): string {
+  const [y, m, d] = startISO.split("-").map(Number);
+  const first = new Date(Date.UTC(y, m - 1 + months, 1));
+  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  return iso(first.getUTCFullYear(), first.getUTCMonth() + 1, Math.min(d, last));
+}
+
+/** Latest allowed end date: two years after the start date. */
+export const maxEndDate = (startISO: string) => addMonths(startISO, 12 * MAX_SERIES_YEARS);
+
+/** The i-th scheduled date (ISO strings compare correctly with < and >). */
+export function occurrenceDate(startISO: string, frequency: "WEEKLY" | "MONTHLY", i: number): string {
+  return occurrenceDates(startISO, frequency, i + 1)[i];
+}
+
+/** Number of scheduled dates on or before end (capped at MAX_OCCURRENCES + 1). */
+export function occurrencesUntil(startISO: string, frequency: "WEEKLY" | "MONTHLY", endISO: string): number {
+  let n = 0;
+  while (n <= MAX_OCCURRENCES && occurrenceDate(startISO, frequency, n) <= endISO) n++;
+  return n;
+}
+
+/** Turns the "after N times / on date" input into an entry count, or an error message. */
+export function resolveLength(startISO: string, l: LengthInput): { count?: number; error?: string } {
+  if (l.mode === "count") {
+    const n = l.occurrences.trim();
+    if (!/^\d+$/.test(n)) return { error: "Enter a whole number" };
+    const c = Number(n);
+    if (c < MIN_OCCURRENCES || c > MAX_OCCURRENCES) return { error: `Must be between ${MIN_OCCURRENCES} and ${MAX_OCCURRENCES}` };
+    return { count: c };
+  }
+  if (!l.endDate) return { error: "End date is required" };
+  const max = maxEndDate(startISO);
+  if (l.endDate > max) return { error: `Must be within ${MAX_SERIES_YEARS} years of the start date (latest ${formatDate(max)})` };
+  const c = occurrencesUntil(startISO, l.frequency, l.endDate);
+  if (c < MIN_OCCURRENCES) return { error: `Must be on or after ${formatDate(occurrenceDate(startISO, l.frequency, 1))} (at least ${MIN_OCCURRENCES} entries)` };
+  if (c > MAX_OCCURRENCES) return { error: `Would create more than ${MAX_OCCURRENCES} entries — choose an earlier end date` };
+  return { count: c };
 }

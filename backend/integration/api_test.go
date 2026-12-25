@@ -716,3 +716,223 @@ func TestCategoryColorAndFullLifecycle(t *testing.T) {
 		t.Errorf("rename to duplicate: %d", r.Status)
 	}
 }
+
+// ---------- series length: end date, extend, shrink ----------
+
+func putSeries(t *testing.T, rid int64, f fixture, extra map[string]any) resp {
+	t.Helper()
+	m := map[string]any{"amount": 250.75, "categoryId": f.food, "subcategoryId": f.dining, "description": "Gym"}
+	for k, v := range extra {
+		m[k] = v
+	}
+	return call(t, "PUT", fmt.Sprintf("/api/v1/recurring-expenses/%d", rid), m)
+}
+
+func entryCount(t *testing.T) float64 {
+	t.Helper()
+	return call(t, "GET", "/api/v1/expenses?pageSize=1", nil).Body["totalItems"].(float64)
+}
+
+func TestRecurringCreateWithEndDate(t *testing.T) {
+	f := seed(t)
+	// monthly from 31 Jan to 15 May => 31 Jan, 28 Feb, 31 Mar, 30 Apr
+	r := newSeries(t, f, map[string]any{"occurrences": nil, "endDate": "2026-05-15"})
+	if r.Status != 201 {
+		t.Fatalf("%d %s", r.Status, r.Raw)
+	}
+	if got := strings.Join(dates(r), ","); got != "2026-01-31,2026-02-28,2026-03-31,2026-04-30" {
+		t.Errorf("dates: %s", got)
+	}
+	if r.Body["occurrences"].(float64) != 4 || r.Body["endDate"] != "2026-04-30" {
+		t.Errorf("derived occurrences/endDate: %s", r.Raw)
+	}
+	// an end date exactly on a scheduled date is included
+	r = newSeries(t, f, map[string]any{"occurrences": nil, "frequency": "WEEKLY", "startDate": "2026-01-01", "endDate": "2026-01-22"})
+	if r.Status != 201 || len(dates(r)) != 4 || r.Body["endDate"] != "2026-01-22" {
+		t.Errorf("inclusive end: %d %s", r.Status, r.Raw)
+	}
+}
+
+func TestRecurringEndDateLimits(t *testing.T) {
+	f := seed(t)
+	// exactly 2 years is allowed for monthly (25 entries)
+	r := newSeries(t, f, map[string]any{"occurrences": nil, "startDate": "2026-01-15", "endDate": "2028-01-15"})
+	if r.Status != 201 || len(dates(r)) != 25 {
+		t.Fatalf("2 years should be allowed: %d %s", r.Status, r.Raw)
+	}
+	before := entryCount(t)
+	bad := []map[string]any{
+		{"occurrences": nil, "startDate": "2026-01-15", "endDate": "2028-01-16"}, // > 2 years
+		{"occurrences": nil, "startDate": "2026-01-15", "endDate": "2030-01-01"},
+		{"occurrences": nil, "startDate": "2026-01-15", "endDate": "2026-01-15"},                        // single entry
+		{"occurrences": nil, "startDate": "2026-01-15", "endDate": "2026-02-14"},                        // before 2nd entry
+		{"occurrences": nil, "startDate": "2026-01-15", "endDate": "2025-01-01"},                        // before start
+		{"occurrences": nil, "endDate": "15/05/2026"},                                                   // bad format
+		{"occurrences": nil, "frequency": "WEEKLY", "startDate": "2026-01-01", "endDate": "2027-01-01"}, // > 52 weekly entries
+		{"occurrences": 5, "endDate": "2026-06-01"},                                                     // both
+		{"occurrences": nil}, // neither
+	}
+	for i, m := range bad {
+		r := newSeries(t, f, m)
+		if r.Status != 400 {
+			t.Errorf("case %d %v: status %d %s", i, m, r.Status, r.Raw)
+		}
+	}
+	if entryCount(t) != before {
+		t.Error("rejected requests stored entries")
+	}
+}
+
+func TestRecurringExtend(t *testing.T) {
+	f := seed(t)
+	s := newSeries(t, f, map[string]any{"paymentMethod": "UPI"}) // monthly from 31 Jan, 4 entries
+	rid := id(s.Body["id"])
+
+	r := putSeries(t, rid, f, map[string]any{"occurrences": 6, "amount": 300, "paymentMethod": "CASH", "description": "Gym v2"})
+	if r.Status != 200 {
+		t.Fatalf("%d %s", r.Status, r.Raw)
+	}
+	if got := strings.Join(dates(r), ","); got != "2026-01-31,2026-02-28,2026-03-31,2026-04-30,2026-05-31,2026-06-30" {
+		t.Errorf("dates after extend: %s", got)
+	}
+	if r.Body["occurrences"].(float64) != 6 || r.Body["endDate"] != "2026-06-30" {
+		t.Errorf("series: %s", r.Raw)
+	}
+	for _, e := range r.Body["expenses"].([]any) { // old and new entries all carry the new template values
+		m := e.(map[string]any)
+		if m["amount"].(float64) != 300 || m["paymentMethod"] != "CASH" || m["description"] != "Gym v2" || id(m["recurringExpenseId"]) != rid {
+			t.Errorf("entry: %v", m)
+		}
+	}
+	if entryCount(t) != 6 {
+		t.Errorf("total entries %v", entryCount(t))
+	}
+	// extend by end date (to Sept => 31 Jul, 31 Aug added)
+	r = putSeries(t, rid, f, map[string]any{"amount": 300, "paymentMethod": "CASH", "description": "Gym v2", "endDate": "2026-08-31"})
+	if r.Status != 200 || len(dates(r)) != 8 || r.Body["endDate"] != "2026-08-31" || r.Body["occurrences"].(float64) != 8 {
+		t.Errorf("extend by end date: %d %s", r.Status, r.Raw)
+	}
+	// up to the cap
+	if r = putSeries(t, rid, f, map[string]any{"occurrences": 24}); r.Status != 200 || len(dates(r)) != 24 {
+		t.Errorf("extend to 24: %d", r.Status)
+	}
+}
+
+func TestRecurringShrink(t *testing.T) {
+	f := seed(t)
+	s := newSeries(t, f, map[string]any{"occurrences": 6}) // 31 Jan .. 30 Jun
+	rid := id(s.Body["id"])
+	entries := s.Body["expenses"].([]any)
+	lastID := id(entries[5].(map[string]any)["id"])
+
+	r := putSeries(t, rid, f, map[string]any{"occurrences": 3})
+	if r.Status != 200 {
+		t.Fatalf("%d %s", r.Status, r.Raw)
+	}
+	if got := strings.Join(dates(r), ","); got != "2026-01-31,2026-02-28,2026-03-31" {
+		t.Errorf("dates after shrink: %s", got)
+	}
+	if r.Body["occurrences"].(float64) != 3 || r.Body["endDate"] != "2026-03-31" {
+		t.Errorf("series: %s", r.Raw)
+	}
+	if g := call(t, "GET", fmt.Sprintf("/api/v1/expenses/%d", lastID), nil); g.Status != 404 {
+		t.Errorf("removed entry still exists: %d", g.Status)
+	}
+	if entryCount(t) != 3 {
+		t.Errorf("total entries %v", entryCount(t))
+	}
+	// shrink by end date: cutoff 28 Feb keeps 31 Jan, 28 Feb
+	r = putSeries(t, rid, f, map[string]any{"endDate": "2026-03-30"})
+	if r.Status != 200 || len(dates(r)) != 2 || r.Body["endDate"] != "2026-02-28" {
+		t.Errorf("shrink by end date: %d %s", r.Status, r.Raw)
+	}
+	// below 2 is rejected and changes nothing — not even the bulk fields
+	r = putSeries(t, rid, f, map[string]any{"occurrences": 1, "amount": 12345})
+	if r.Status != 400 {
+		t.Errorf("shrink to 1: %d", r.Status)
+	}
+	g := call(t, "GET", fmt.Sprintf("/api/v1/recurring-expenses/%d", rid), nil)
+	if g.Body["amount"].(float64) == 12345 || len(dates(g)) != 2 {
+		t.Errorf("failed update must not change anything: %s", g.Raw)
+	}
+}
+
+func TestRecurringResizeRules(t *testing.T) {
+	f := seed(t)
+	rid := id(newSeries(t, f, map[string]any{"occurrences": 4}).Body["id"]) // monthly from 31 Jan 2026
+	before := entryCount(t)
+	bad := []map[string]any{
+		{"occurrences": 53},
+		{"occurrences": 0},
+		{"endDate": "2028-02-01"},                   // more than 2 years after the start date
+		{"endDate": "2026-02-27"},                   // fewer than 2 entries
+		{"endDate": "nope"},                         // bad format
+		{"occurrences": 6, "endDate": "2026-06-30"}, // both
+	}
+	for i, m := range bad {
+		if r := putSeries(t, rid, f, m); r.Status != 400 {
+			t.Errorf("case %d %v: %d %s", i, m, r.Status, r.Raw)
+		}
+	}
+	if entryCount(t) != before {
+		t.Error("rejected resize changed entries")
+	}
+	// 2-year limit is relative to the original start date: 31 Jan 2028 is the max
+	if r := putSeries(t, rid, f, map[string]any{"endDate": "2028-01-31"}); r.Status != 200 || r.Body["occurrences"].(float64) != 25 {
+		t.Errorf("max end date: %d %s", r.Status, r.Raw)
+	}
+	if r := putSeries(t, 99999, f, map[string]any{"occurrences": 5}); r.Status != 404 {
+		t.Errorf("missing series: %d", r.Status)
+	}
+}
+
+func TestRecurringExtendDoesNotRecreateDeletedEntries(t *testing.T) {
+	f := seed(t)
+	s := newSeries(t, f, map[string]any{"occurrences": 4})
+	rid := id(s.Body["id"])
+	second := id(s.Body["expenses"].([]any)[1].(map[string]any)["id"])
+	call(t, "DELETE", fmt.Sprintf("/api/v1/expenses/%d", second), nil)
+
+	r := putSeries(t, rid, f, map[string]any{"occurrences": 6})
+	if r.Status != 200 {
+		t.Fatalf("%d %s", r.Status, r.Raw)
+	}
+	// 3 survivors + 2 new; the manually deleted 28 Feb stays gone
+	if got := strings.Join(dates(r), ","); got != "2026-01-31,2026-03-31,2026-04-30,2026-05-31,2026-06-30" {
+		t.Errorf("dates: %s", got)
+	}
+}
+
+func TestRecurringShrinkRemovesEditedLaterEntries(t *testing.T) {
+	f := seed(t)
+	s := newSeries(t, f, map[string]any{"occurrences": 5, "frequency": "WEEKLY", "startDate": "2026-01-01"})
+	rid := id(s.Body["id"])
+	entries := s.Body["expenses"].([]any)
+	// move the 2nd entry's date far into the future via an individual edit
+	moved := id(entries[1].(map[string]any)["id"])
+	call(t, "PUT", fmt.Sprintf("/api/v1/expenses/%d", moved), map[string]any{
+		"date": "2026-12-01", "amount": 1, "categoryId": f.food, "subcategoryId": f.dining})
+	r := putSeries(t, rid, f, map[string]any{"occurrences": 3})
+	// removal is by date: the entry moved past the new end disappears along with the 4th/5th
+	if r.Status != 200 || len(dates(r)) != 2 {
+		t.Errorf("%d %s", r.Status, r.Raw)
+	}
+	if g := call(t, "GET", fmt.Sprintf("/api/v1/expenses/%d", moved), nil); g.Status != 404 {
+		t.Errorf("moved entry should be removed: %d", g.Status)
+	}
+}
+
+func TestRecurringResizeAndListStayConsistent(t *testing.T) {
+	f := seed(t)
+	other := addExpense(t, f.food, f.dining, "2026-02-10", 5, nil) // unrelated ordinary expense
+	rid := id(newSeries(t, f, map[string]any{"occurrences": 4}).Body["id"])
+	putSeries(t, rid, f, map[string]any{"occurrences": 2})
+	putSeries(t, rid, f, map[string]any{"occurrences": 8})
+	l := call(t, "GET", "/api/v1/expenses?pageSize=100", nil)
+	if l.Body["totalItems"].(float64) != 9 {
+		t.Errorf("want 8 series entries + 1 ordinary, got %v", l.Body["totalItems"])
+	}
+	if g := call(t, "GET", fmt.Sprintf("/api/v1/expenses/%d", other), nil); g.Status != 200 {
+		t.Errorf("ordinary expense must be untouched: %d", g.Status)
+	}
+}

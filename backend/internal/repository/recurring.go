@@ -27,7 +27,7 @@ func (r *RecurringRepo) Create(ctx context.Context, in domain.RecurringInput, da
 	err = tx.QueryRow(ctx, `
 INSERT INTO recurring_expenses (frequency, start_date, occurrences, payment_method, amount_paise, category_id, subcategory_id, description)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-		in.Frequency, in.Date, in.Occurrences, in.PaymentMethod, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description).Scan(&id)
+		in.Frequency, in.Date, len(dates), in.PaymentMethod, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description).Scan(&id)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -84,17 +84,22 @@ WHERE r.id = $1`, id).Scan(&re.ID, &re.Frequency, &re.StartDate, &re.Occurrences
 	return &re, rows.Err()
 }
 
-func (r *RecurringRepo) Update(ctx context.Context, id int64, in domain.RecurringUpdate) (*domain.RecurringExpense, error) {
+func (r *RecurringRepo) Update(ctx context.Context, id int64, in domain.RecurringUpdate, plan domain.ResizePlan) (*domain.RecurringExpense, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	// occurrences = COALESCE(new, existing): $7 is NULL when the length is unchanged
+	var newOcc *int
+	if plan.Occurrences > 0 {
+		newOcc = &plan.Occurrences
+	}
 	tag, err := tx.Exec(ctx, `
 UPDATE recurring_expenses SET payment_method=$2, amount_paise=$3, category_id=$4, subcategory_id=$5,
-       description=$6, updated_at=now() WHERE id=$1`,
-		id, in.PaymentMethod, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description)
+       description=$6, occurrences=COALESCE($7, occurrences), updated_at=now() WHERE id=$1`,
+		id, in.PaymentMethod, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, newOcc)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -106,6 +111,20 @@ UPDATE expenses SET payment_method=$2, amount_paise=$3, category_id=$4, subcateg
        description=$6, updated_at=now() WHERE recurring_expense_id=$1`,
 		id, in.PaymentMethod, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description); err != nil {
 		return nil, mapErr(err)
+	}
+	if plan.DeleteAfter != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM expenses WHERE recurring_expense_id=$1 AND expense_date > $2`,
+			id, *plan.DeleteAfter); err != nil {
+			return nil, err
+		}
+	}
+	for _, d := range plan.AddDates {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO expenses (expense_date, payment_method, amount_paise, category_id, subcategory_id, description, recurring_expense_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+			d, in.PaymentMethod, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, id); err != nil {
+			return nil, mapErr(err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err

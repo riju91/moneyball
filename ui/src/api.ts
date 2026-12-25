@@ -1,4 +1,4 @@
-import type { Category, Expense, ExpensePage, ExpensePayload, ListFilters, Recurring, RecurringPayload, Subcategory } from "./types";
+import type { Category, Expense, ExpensePage, ExpensePayload, ListFilters, Recurring, RecurringPayload, SeriesLength, Subcategory } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public fields: Record<string, string> = {}) {
@@ -46,7 +46,7 @@ export const api = {
   createRecurring: (p: RecurringPayload) =>
     request<Recurring>("/recurring-expenses", { method: "POST", body: JSON.stringify(p) }),
   getRecurring: (id: number | string) => request<Recurring>(`/recurring-expenses/${id}`),
-  updateRecurring: (id: number | string, p: Omit<ExpensePayload, "date">) =>
+  updateRecurring: (id: number | string, p: Omit<ExpensePayload, "date"> & SeriesLength) =>
     request<Recurring>(`/recurring-expenses/${id}`, { method: "PUT", body: JSON.stringify(p) }),
   deleteRecurring: (id: number | string) => request<void>(`/recurring-expenses/${id}`, { method: "DELETE" }),
   paymentMethods: () => request<string[]>("/payment-methods"),
