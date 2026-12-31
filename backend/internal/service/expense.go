@@ -172,6 +172,23 @@ func (s *expenseService) List(ctx context.Context, f domain.ExpenseFilter) (*dom
 	return s.expenses.List(ctx, f)
 }
 
+// Analytics returns chart data for the caller's filters, with the monthly trend
+// limited to the most recent MaxAnalyticsMonths months.
+func (s *expenseService) Analytics(ctx context.Context, f domain.ExpenseFilter) (*domain.Analytics, error) {
+	f, ve := normalizeFilter(f)
+	if ve.HasErrors() {
+		return nil, ve
+	}
+	a, err := s.expenses.Analytics(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	if n := len(a.Monthly); n > domain.MaxAnalyticsMonths {
+		a.Monthly = a.Monthly[n-domain.MaxAnalyticsMonths:]
+	}
+	return a, nil
+}
+
 // Summary computes year-to-date (1 Jan..today), the whole current calendar month,
 // and the totals for the caller's filters. The first two ignore the filters.
 func (s *expenseService) Summary(ctx context.Context, f domain.ExpenseFilter, today time.Time) (*domain.Summary, error) {

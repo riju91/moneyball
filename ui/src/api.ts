@@ -1,6 +1,6 @@
 import { authHeader, clearCredentials } from "./auth";
 import { API_ORIGIN, IS_NATIVE_APP, REQUEST_TIMEOUT_MS } from "./config";
-import type { Category, CategoryType, Summary, Expense, ExpensePage, ExpensePayload, ListFilters, Participant, PaymentMethod, PaymentMethodPayload, PaymentMethodType, Recurring, RecurringPayload, SeriesLength, Subcategory } from "./types";
+import type { Analytics, Category, CategoryType, Summary, Expense, ExpensePage, ExpensePayload, ListFilters, Participant, PaymentMethod, PaymentMethodPayload, PaymentMethodType, Recurring, RecurringPayload, SeriesLength, Subcategory } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public fields: Record<string, string> = {}) {
@@ -62,6 +62,12 @@ export const api = {
     const q = new URLSearchParams({ today });
     (Object.entries(f) as [string, string | undefined][]).forEach(([k, v]) => v && k !== "page" && q.set(k, v));
     return request(`/summary?${q.toString()}`);
+  },
+  /** Chart data (breakdowns and monthly trend) for the given list filters. */
+  analytics(f: ListFilters): Promise<Analytics> {
+    const q = new URLSearchParams();
+    (Object.entries(f) as [string, string | undefined][]).forEach(([k, v]) => v && k !== "page" && q.set(k, v));
+    return request(`/analytics?${q.toString()}`);
   },
   deleteCategory: (id: number) => request<void>(`/categories/${id}`, { method: "DELETE" }),
   createSubcategory: (categoryId: number, name: string) =>

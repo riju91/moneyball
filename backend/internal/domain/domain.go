@@ -127,6 +127,8 @@ type ExpenseRepository interface {
 	List(ctx context.Context, f ExpenseFilter) (*ExpensePage, error)
 	// Totals sums the filtered entries by category type.
 	Totals(ctx context.Context, f ExpenseFilter) (Totals, error)
+	// Analytics aggregates the filtered entries for charts.
+	Analytics(ctx context.Context, f ExpenseFilter) (*Analytics, error)
 }
 
 // Recurrence frequencies.
@@ -230,6 +232,8 @@ type ExpenseService interface {
 	List(ctx context.Context, f ExpenseFilter) (*ExpensePage, error)
 	// Summary returns year-to-date, current-month and filtered totals relative to today.
 	Summary(ctx context.Context, f ExpenseFilter, today time.Time) (*Summary, error)
+	// Analytics returns chart data for the filtered entries (see Analytics).
+	Analytics(ctx context.Context, f ExpenseFilter) (*Analytics, error)
 }
 
 // CategoryService holds category business rules.
@@ -259,6 +263,37 @@ type Totals struct {
 
 // Savings is income minus expenses. Investments are part of savings, not deducted.
 func (t Totals) Savings() int64 { return t.Income - t.Expense }
+
+// MaxAnalyticsMonths caps the monthly trend to the most recent months.
+const MaxAnalyticsMonths = 36
+
+// BreakdownItem is one slice of a breakdown. ID is nil for "not specified".
+type BreakdownItem struct {
+	ID     *int64
+	Name   string
+	Color  string // categories only
+	Amount int64  // paise
+	Count  int
+}
+
+// MonthTotals are the sums for one calendar month ("YYYY-MM").
+type MonthTotals struct {
+	Month      string
+	Income     int64
+	Expense    int64
+	Investment int64
+}
+
+// Analytics is the chart data for a set of filters. The three breakdowns cover entries of
+// BreakdownType only (the type filter if set, otherwise EXPENSE), largest first; Monthly
+// covers every type, oldest first.
+type Analytics struct {
+	BreakdownType   string
+	ByCategory      []BreakdownItem
+	ByPaymentMethod []BreakdownItem
+	ByPaidBy        []BreakdownItem
+	Monthly         []MonthTotals
+}
 
 // Summary groups the totals shown on the dashboard.
 type Summary struct {

@@ -248,3 +248,13 @@ Thin clients: [Capacitor](https://capacitorjs.com) wraps the same React UI. The 
 - **Hardening:** Android `allowBackup=false`, cleartext traffic off, portrait only; iPhone portrait only; HTTPS only (ATS default).
 - **Icon and splash:** generated from `ui/assets/*.svg` with `npm run mobile:assets`.
 
+## 22. Analytics page (v2.0)
+- **Page:** `/analytics`, linked in the nav. It holds the savings panels that used to sit on the Expenses page (*Year to date*, *This month*, *Current filters*; semantics unchanged, see section 15) and charts. The Expenses page now shows only the filters and the list, plus an entry count.
+- **Shared filters:** both pages use the same filter bar and the same URL query (type, category, subcategory, date range, payment method, paid by, `all=1`). Both default to the current month. The nav links carry the current filters (pagination excluded) from one page to the other, and remember them while you visit other pages.
+- **Charts** (hand-drawn SVG, no chart library; accessible labels, tooltips, legends):
+  - *Monthly trend*: income, expenses and investments per month (latest 36 months).
+  - *By category*: donut of the largest 6 categories, the rest grouped as "Other", with amount and share.
+  - *By payment method* and *by who paid*: horizontal bars; entries without a method or payer appear as "Not specified".
+  - The three breakdowns describe one category type: the type filter if set, otherwise expenses; titles say "Spending", "Income" or "Investments".
+- **API:** `GET /api/v1/analytics` takes the same filters as the list (pagination ignored) and returns `breakdownType`, `byCategory` (with colour), `byPaymentMethod`, `byPaidBy` (each `{id, name, amount, count}`, largest first, `id: null` = not specified) and `monthly` (`{month: "YYYY-MM", income, expense, investment}`, oldest first). Empty results are empty arrays. Invalid filters return 400.
+

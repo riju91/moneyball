@@ -38,7 +38,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("expense list", () => {
-  it("renders entries, shows a dash for missing payment method, and totals", async () => {
+  it("renders entries, shows a dash for missing payment method, and the entry count", async () => {
     renderApp();
     expect(await screen.findByText("Dinner")).toBeInTheDocument();
     const table = within(screen.getByRole("table"));
@@ -46,7 +46,10 @@ describe("expense list", () => {
     expect(table.getByText("Riju")).toBeInTheDocument(); // paid by
     expect(screen.getByTitle("Payment method not specified")).toBeInTheDocument();
     expect(screen.getByTitle("Not specified")).toBeInTheDocument();
-    expect(screen.getAllByText(/549\.50/).length).toBeGreaterThan(0);
+    expect(screen.getByText("2 entries")).toBeInTheDocument();
+    // the savings totals live on the Analytics page now
+    expect(screen.queryByTestId("panel-ytd")).toBeNull();
+    expect(api.summary).not.toHaveBeenCalled();
   });
 
   it("defaults to the current month, from the 1st until today", async () => {
@@ -54,7 +57,6 @@ describe("expense list", () => {
     await screen.findByText("Dinner");
     const range = { dateFrom: monthStartISO(), dateTo: todayISO() };
     expect(api.listExpenses).toHaveBeenCalledWith(expect.objectContaining(range));
-    expect(api.summary).toHaveBeenCalledWith(expect.objectContaining(range), todayISO());
     expect(screen.getByLabelText("From")).toHaveValue(range.dateFrom);
     expect(screen.getByLabelText("To")).toHaveValue(range.dateTo);
     expect(monthStartISO()).toMatch(/^\d{4}-\d{2}-01$/);
@@ -75,8 +77,8 @@ describe("expense list", () => {
     await userEvent.click(screen.getByRole("button", { name: "Clear" }));
     await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ dateFrom: "", dateTo: "" })));
     expect(screen.getByLabelText("From")).toHaveValue("");
-    expect(screen.getByTestId("panel-filtered")).toHaveTextContent("All time");
-    expect(screen.getByRole("button", { name: "Clear" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Clear" })).toBeDisabled();
+    expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ dateFrom: "", dateTo: "" }));
 
     await userEvent.click(screen.getByRole("button", { name: "This month" }));
     await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ dateFrom: monthStartISO(), dateTo: todayISO() })));
@@ -110,10 +112,8 @@ describe("expense list", () => {
 
     await userEvent.selectOptions(screen.getByLabelText("Type"), "INCOME");
     await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ categoryType: "INCOME" })));
-    expect(api.summary).toHaveBeenLastCalledWith(expect.objectContaining({ categoryType: "INCOME" }), expect.any(String));
     expect(within(category).queryByText("Food")).not.toBeInTheDocument();
     expect(within(category).getByText("Salary")).toBeInTheDocument();
-    expect(screen.getByTestId("panel-filtered")).toHaveTextContent("Filtered");
 
     // a category of another type is dropped when the type changes; one of the same type is kept
     await userEvent.selectOptions(category, "3");
@@ -143,7 +143,6 @@ describe("expense list", () => {
     await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ paymentMethodId: "4" })));
     await userEvent.selectOptions(screen.getByLabelText("Paid by"), "2");
     await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ paymentMethodId: "4", paidById: "2" })));
-    expect(api.summary).toHaveBeenLastCalledWith(expect.objectContaining({ paidById: "2" }), expect.any(String));
     await userEvent.selectOptions(screen.getByLabelText("Payment method"), "none");
     await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ paymentMethodId: "none" })));
     await userEvent.click(screen.getByRole("button", { name: "Clear" }));

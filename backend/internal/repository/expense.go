@@ -215,3 +215,112 @@ FROM expenses e JOIN categories c ON c.id = e.category_id`+where+` GROUP BY c.ty
 	}
 	return t, rows.Err()
 }
+
+// Analytics aggregates the filtered entries. The breakdowns are limited to one category type
+// (the filter's, else EXPENSE) so the slices add up to something meaningful; the monthly
+// trend keeps all types.
+func (r *ExpenseRepo) Analytics(ctx context.Context, f domain.ExpenseFilter) (*domain.Analytics, error) {
+	a := &domain.Analytics{BreakdownType: f.CategoryType, ByCategory: []domain.BreakdownItem{},
+		ByPaymentMethod: []domain.BreakdownItem{}, ByPaidBy: []domain.BreakdownItem{}, Monthly: []domain.MonthTotals{}}
+	if a.BreakdownType == "" {
+		a.BreakdownType = domain.TypeExpense
+	}
+	bf := f
+	bf.CategoryType = a.BreakdownType
+	bw, bargs := buildWhere(bf)
+	const from = " FROM expenses e JOIN categories c ON c.id = e.category_id"
+
+	rows, err := r.pool.Query(ctx, `SELECT c.id, c.name, c.color, SUM(e.amount_paise), COUNT(*)`+from+bw+
+		` GROUP BY c.id, c.name, c.color ORDER BY 4 DESC, c.name`, bargs...)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var it domain.BreakdownItem
+		var id int64
+		if err := rows.Scan(&id, &it.Name, &it.Color, &it.Amount, &it.Count); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		it.ID = &id
+		a.ByCategory = append(a.ByCategory, it)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	rows, err = r.pool.Query(ctx, `SELECT pm.id, pm.type, pm.nickname, pm.bank_name, pm.last4, SUM(e.amount_paise), COUNT(*)`+from+
+		` LEFT JOIN payment_methods pm ON pm.id = e.payment_method_id`+bw+
+		` GROUP BY pm.id, pm.type, pm.nickname, pm.bank_name, pm.last4 ORDER BY 6 DESC, 1`, bargs...)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var it domain.BreakdownItem
+		var c pmRefCols
+		if err := rows.Scan(&c.pmID, &c.pmType, &c.pmNick, &c.pmBank, &c.pmL4, &it.Amount, &it.Count); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		it.ID = c.pmID
+		if pm, _ := c.refs(); pm != nil {
+			it.Name = pm.Name
+		}
+		a.ByPaymentMethod = append(a.ByPaymentMethod, it)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	rows, err = r.pool.Query(ctx, `SELECT p.id, p.name, SUM(e.amount_paise), COUNT(*)`+from+
+		` LEFT JOIN participants p ON p.id = e.paid_by_id`+bw+` GROUP BY p.id, p.name ORDER BY 3 DESC, 1`, bargs...)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var it domain.BreakdownItem
+		var name *string
+		if err := rows.Scan(&it.ID, &name, &it.Amount, &it.Count); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if name != nil {
+			it.Name = *name
+		}
+		a.ByPaidBy = append(a.ByPaidBy, it)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	w, args := buildWhere(f)
+	rows, err = r.pool.Query(ctx, `SELECT to_char(e.expense_date, 'YYYY-MM'), c.type, SUM(e.amount_paise)`+from+w+
+		` GROUP BY 1, 2 ORDER BY 1`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var month, typ string
+		var sum int64
+		if err := rows.Scan(&month, &typ, &sum); err != nil {
+			return nil, err
+		}
+		if n := len(a.Monthly); n == 0 || a.Monthly[n-1].Month != month {
+			a.Monthly = append(a.Monthly, domain.MonthTotals{Month: month})
+		}
+		m := &a.Monthly[len(a.Monthly)-1]
+		switch typ {
+		case domain.TypeIncome:
+			m.Income = sum
+		case domain.TypeInvestment:
+			m.Investment = sum
+		default:
+			m.Expense = sum
+		}
+	}
+	return a, rows.Err()
+}

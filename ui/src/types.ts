@@ -103,3 +103,14 @@ export interface Recurring {
 
 export interface Totals { income: number; expense: number; investment: number; savings: number }
 export interface Summary { ytd: Totals; month: Totals; filtered: Totals }
+
+export interface BreakdownItem { id: number | null; name: string; color?: string; amount: number; count: number }
+export interface MonthTotals { month: string; income: number; expense: number; investment: number }
+export interface Analytics {
+  /** the category type the three breakdowns describe (the type filter, else EXPENSE) */
+  breakdownType: CategoryType;
+  byCategory: BreakdownItem[];
+  byPaymentMethod: BreakdownItem[];
+  byPaidBy: BreakdownItem[];
+  monthly: MonthTotals[];
+}

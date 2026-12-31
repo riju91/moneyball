@@ -64,6 +64,7 @@ func NewRouter(d Deps) http.Handler {
 			r.Delete("/{id}", h.deleteRecurring)
 		})
 		r.Get("/summary", h.summary)
+		r.Get("/analytics", h.analytics)
 		r.Get("/payment-method-types", func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, 200, domain.PaymentMethodTypes)
 		})
@@ -445,6 +446,20 @@ func (h *Handler) getCategory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, c)
+}
+
+func (h *Handler) analytics(w http.ResponseWriter, r *http.Request) {
+	f, ve := parseFilter(r)
+	if ve.HasErrors() {
+		writeError(w, h.Logger, ve)
+		return
+	}
+	a, err := h.Expenses.Analytics(r.Context(), f)
+	if err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	writeJSON(w, 200, toAnalytics(a))
 }
 
 func (h *Handler) summary(w http.ResponseWriter, r *http.Request) {

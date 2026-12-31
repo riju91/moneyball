@@ -13,11 +13,12 @@ import (
 )
 
 type fakeExpenses struct {
-	summaryToday  time.Time
-	summaryFilter domain.ExpenseFilter
-	in            domain.ExpenseInput
-	filter        domain.ExpenseFilter
-	err           error
+	summaryToday    time.Time
+	summaryFilter   domain.ExpenseFilter
+	analyticsFilter domain.ExpenseFilter
+	in              domain.ExpenseInput
+	filter          domain.ExpenseFilter
+	err             error
 }
 
 func (f *fakeExpenses) Create(_ context.Context, in domain.ExpenseInput) (*domain.Expense, error) {
@@ -46,6 +47,19 @@ func (f *fakeExpenses) Summary(_ context.Context, fl domain.ExpenseFilter, today
 		YTD:      domain.Totals{Income: 1000000, Expense: 250050, Investment: 100000},
 		Month:    domain.Totals{Income: 500000, Expense: 600000},
 		Filtered: domain.Totals{Expense: 12345},
+	}, nil
+}
+func (f *fakeExpenses) Analytics(_ context.Context, fl domain.ExpenseFilter) (*domain.Analytics, error) {
+	f.analyticsFilter = fl
+	if f.err != nil {
+		return nil, f.err
+	}
+	id := int64(3)
+	return &domain.Analytics{
+		BreakdownType: domain.TypeExpense,
+		ByCategory:    []domain.BreakdownItem{{ID: &id, Name: "Food", Color: "#f97316", Amount: 123450, Count: 4}},
+		ByPaidBy:      []domain.BreakdownItem{{Name: "", Amount: 500, Count: 1}},
+		Monthly:       []domain.MonthTotals{{Month: "2026-11", Income: 1000000, Expense: 250050}},
 	}, nil
 }
 func (f *fakeExpenses) Delete(context.Context, int64) error { return f.err }
@@ -269,5 +283,57 @@ func TestCreateExpenseWithPaymentMethodAndPayer(t *testing.T) {
 	}
 	if *f.in.PaymentMethodID != 3 || *f.in.PaidByID != 2 {
 		t.Errorf("ids not passed through: %+v", f.in)
+	}
+}
+
+func TestAnalyticsEndpoint(t *testing.T) {
+	fe := &fakeExpenses{}
+	r := NewRouter(Deps{Expenses: fe, Categories: fakeCats{}})
+	rec := do(t, r, "GET", "/api/v1/analytics?categoryType=income&categoryId=2&dateFrom=2026-01-01&paidById=1&paymentMethodId=none", "")
+	if rec.Code != 200 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	var got struct {
+		BreakdownType string
+		ByCategory    []struct {
+			ID     *int64
+			Name   string
+			Color  string
+			Amount float64
+			Count  int
+		}
+		ByPaidBy []struct {
+			ID   *int64
+			Name string
+		}
+		ByPaymentMethod []any
+		Monthly         []struct {
+			Month   string
+			Income  float64
+			Expense float64
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.BreakdownType != "EXPENSE" || len(got.ByCategory) != 1 || got.ByCategory[0].Amount != 1234.50 || got.ByCategory[0].Color != "#f97316" {
+		t.Errorf("breakdown: %+v", got)
+	}
+	if got.ByPaidBy[0].ID != nil {
+		t.Errorf("an unspecified payer must serialise with a null id: %+v", got.ByPaidBy)
+	}
+	if got.ByPaymentMethod == nil || len(got.Monthly) != 1 || got.Monthly[0].Month != "2026-11" || got.Monthly[0].Income != 10000 {
+		t.Errorf("monthly/payment methods: %+v", got)
+	}
+	f := fe.analyticsFilter
+	if f.CategoryType != "INCOME" || f.CategoryID == nil || *f.CategoryID != 2 || f.DateFrom == nil || f.PaidByID == nil || !f.NoPaymentMethod {
+		t.Errorf("filters not parsed: %+v", f)
+	}
+	if rec = do(t, r, "GET", "/api/v1/analytics?dateFrom=nope", ""); rec.Code != 400 {
+		t.Errorf("bad filter: %d", rec.Code)
+	}
+	fe.err = domain.ErrNotFound
+	if rec = do(t, r, "GET", "/api/v1/analytics", ""); rec.Code != 404 {
+		t.Errorf("service error should map: %d", rec.Code)
 	}
 }

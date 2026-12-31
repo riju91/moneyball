@@ -144,6 +144,45 @@ type summaryResponse struct {
 	Filtered totalsResponse `json:"filtered"`
 }
 
+type breakdownResponse struct {
+	ID     *int64 `json:"id"` // null = not specified
+	Name   string `json:"name"`
+	Color  string `json:"color,omitempty"`
+	Amount Rupees `json:"amount"`
+	Count  int    `json:"count"`
+}
+
+type monthResponse struct {
+	Month      string `json:"month"` // YYYY-MM
+	Income     Rupees `json:"income"`
+	Expense    Rupees `json:"expense"`
+	Investment Rupees `json:"investment"`
+}
+
+type analyticsResponse struct {
+	BreakdownType   string              `json:"breakdownType"`
+	ByCategory      []breakdownResponse `json:"byCategory"`
+	ByPaymentMethod []breakdownResponse `json:"byPaymentMethod"`
+	ByPaidBy        []breakdownResponse `json:"byPaidBy"`
+	Monthly         []monthResponse     `json:"monthly"`
+}
+
+func toBreakdown(items []domain.BreakdownItem) []breakdownResponse {
+	out := make([]breakdownResponse, 0, len(items))
+	for _, it := range items {
+		out = append(out, breakdownResponse{it.ID, it.Name, it.Color, Rupees(it.Amount), it.Count})
+	}
+	return out
+}
+
+func toAnalytics(a *domain.Analytics) analyticsResponse {
+	months := make([]monthResponse, 0, len(a.Monthly))
+	for _, m := range a.Monthly {
+		months = append(months, monthResponse{m.Month, Rupees(m.Income), Rupees(m.Expense), Rupees(m.Investment)})
+	}
+	return analyticsResponse{a.BreakdownType, toBreakdown(a.ByCategory), toBreakdown(a.ByPaymentMethod), toBreakdown(a.ByPaidBy), months}
+}
+
 type subcategoryRequest struct {
 	Name string `json:"name"`
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDate, formatRupees, maxEndDate, occurrenceDates, occurrencesUntil, isCardType, isExpired, paymentLabel, resolveLength, validateExpense, validatePaymentMethod } from "./format";
+import { compactRupees, formatMonth, niceScale, formatDate, formatRupees, maxEndDate, occurrenceDates, occurrencesUntil, isCardType, isExpired, paymentLabel, resolveLength, validateExpense, validatePaymentMethod } from "./format";
 
 describe("formatting", () => {
   it("uses Indian digit grouping", () => {
@@ -100,5 +100,30 @@ describe("payment method helpers", () => {
     expect(isExpired("2026-01-01", "2026-01-01")).toBe(false); // valid through its expiry date
     expect(isExpired("2028-08-31", "2026-01-01")).toBe(false);
     expect(isExpired(null)).toBe(false);
+  });
+});
+
+describe("chart helpers", () => {
+  it("compactRupees uses K, L and Cr", () => {
+    expect(compactRupees(0)).toBe("₹0");
+    expect(compactRupees(950)).toBe("₹950");
+    expect(compactRupees(4500)).toBe("₹4.5K");
+    expect(compactRupees(250000)).toBe("₹2.5L");
+    expect(compactRupees(12000000)).toBe("₹1.2Cr");
+    expect(compactRupees(-4500)).toBe("-₹4.5K");
+  });
+  it("formatMonth", () => {
+    expect(formatMonth("2026-03")).toBe("Mar 26");
+    expect(formatMonth("nope")).toBe("nope");
+  });
+  it("niceScale gives round tick steps that cover the maximum", () => {
+    for (const max of [0.5, 7, 99, 1200.5, 50000, 123456, 9876543]) {
+      const { top, step } = niceScale(max);
+      expect(top).toBeGreaterThanOrEqual(max);
+      expect(top / step).toBeLessThanOrEqual(6);
+      expect(Math.round(top / step)).toBeCloseTo(top / step, 6); // top is a whole number of steps
+    }
+    expect(niceScale(50000)).toEqual({ top: 60000, step: 20000 });
+    expect(niceScale(0).top).toBeGreaterThan(0); // empty data still draws an axis
   });
 });

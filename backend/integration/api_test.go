@@ -1248,3 +1248,159 @@ func TestFilterByCategoryType(t *testing.T) {
 		t.Errorf("summary invalid type: %d", r.Status)
 	}
 }
+
+// ---------- analytics ----------
+
+// addPaid creates an expense with an optional payment method and payer.
+func addPaid(t *testing.T, cat, sub int64, date string, amount float64, pm, payer int64) {
+	t.Helper()
+	body := map[string]any{"date": date, "amount": amount, "categoryId": cat, "subcategoryId": sub}
+	if pm != 0 {
+		body["paymentMethodId"] = pm
+	}
+	if payer != 0 {
+		body["paidById"] = payer
+	}
+	if r := call(t, "POST", "/api/v1/expenses", body); r.Status != 201 {
+		t.Fatalf("create: %d %s", r.Status, r.Raw)
+	}
+}
+
+type slice struct {
+	ID     any     `json:"id"`
+	Name   string  `json:"name"`
+	Color  string  `json:"color"`
+	Amount float64 `json:"amount"`
+	Count  int     `json:"count"`
+}
+type analyticsBody struct {
+	BreakdownType   string  `json:"breakdownType"`
+	ByCategory      []slice `json:"byCategory"`
+	ByPaymentMethod []slice `json:"byPaymentMethod"`
+	ByPaidBy        []slice `json:"byPaidBy"`
+	Monthly         []struct {
+		Month      string  `json:"month"`
+		Income     float64 `json:"income"`
+		Expense    float64 `json:"expense"`
+		Investment float64 `json:"investment"`
+	} `json:"monthly"`
+}
+
+func analytics(t *testing.T, q string) analyticsBody {
+	t.Helper()
+	r := call(t, "GET", "/api/v1/analytics?"+q, nil)
+	if r.Status != 200 {
+		t.Fatalf("analytics %q: %d %s", q, r.Status, r.Raw)
+	}
+	var a analyticsBody
+	if err := json.Unmarshal(r.Raw, &a); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestAnalyticsBreakdownsAndMonthlyTrend(t *testing.T) {
+	x := seedTyped(t)
+	// a second expense category to rank against Food
+	r := call(t, "POST", "/api/v1/categories", map[string]any{"name": "Travel", "color": "#0ea5e9"})
+	travel := id(r.Body["id"])
+	ts := id(call(t, "POST", fmt.Sprintf("/api/v1/categories/%d/subcategories", travel), map[string]any{"name": "Cab"}).Body["id"])
+
+	addPaid(t, x.salary, x.salarySub, "2026-11-01", 50000, 0, riju)    // income
+	addPaid(t, x.invest, x.investSub, "2026-11-20", 7000, pmUPI, riju) // investment
+	addPaid(t, x.food, x.foodSub, "2026-11-05", 1200.50, pmUPI, riju)  // expenses from here
+	addPaid(t, x.food, x.foodSub, "2026-12-05", 300, pmCash, maddy)
+	addPaid(t, travel, ts, "2026-12-07", 2500, pmUPI, maddy)
+	addPaid(t, travel, ts, "2026-12-09", 100, 0, 0) // no method, no payer
+
+	a := analytics(t, "")
+	if a.BreakdownType != "EXPENSE" {
+		t.Errorf("breakdown defaults to expenses: %s", a.BreakdownType)
+	}
+	// categories: expenses only, largest first, with colour and count
+	if len(a.ByCategory) != 2 || a.ByCategory[0].Name != "Travel" || a.ByCategory[0].Amount != 2600 || a.ByCategory[0].Count != 2 ||
+		a.ByCategory[0].Color != "#0ea5e9" || a.ByCategory[1].Name != "Food" || a.ByCategory[1].Amount != 1500.50 {
+		t.Errorf("by category: %+v", a.ByCategory)
+	}
+	// payment methods: UPI 1200.50+2500, Cash 300, unspecified 100 (null id)
+	pm := map[string]slice{}
+	for _, s := range a.ByPaymentMethod {
+		pm[s.Name] = s
+	}
+	if len(a.ByPaymentMethod) != 3 || pm["UPI"].Amount != 3700.50 || pm["Cash"].Amount != 300 || pm[""].Amount != 100 || pm[""].ID != nil {
+		t.Errorf("by payment method: %+v", a.ByPaymentMethod)
+	}
+	if a.ByPaymentMethod[0].Name != "UPI" {
+		t.Errorf("largest first: %+v", a.ByPaymentMethod)
+	}
+	// payers: Maddy 2800, Riju 1200.50, unspecified 100
+	by := map[string]float64{}
+	for _, s := range a.ByPaidBy {
+		by[s.Name] = s.Amount
+	}
+	if by["Maddy"] != 2800 || by["Riju"] != 1200.50 || by[""] != 100 || len(a.ByPaidBy) != 3 {
+		t.Errorf("by payer: %+v", a.ByPaidBy)
+	}
+	// monthly trend covers every type, oldest first
+	if len(a.Monthly) != 2 || a.Monthly[0].Month != "2026-11" || a.Monthly[1].Month != "2026-12" {
+		t.Fatalf("months: %+v", a.Monthly)
+	}
+	if m := a.Monthly[0]; m.Income != 50000 || m.Expense != 1200.50 || m.Investment != 7000 {
+		t.Errorf("november: %+v", m)
+	}
+	if m := a.Monthly[1]; m.Income != 0 || m.Expense != 2900 || m.Investment != 0 {
+		t.Errorf("december: %+v", m)
+	}
+
+	// the type filter switches what the breakdowns describe
+	inc := analytics(t, "categoryType=INCOME")
+	if inc.BreakdownType != "INCOME" || len(inc.ByCategory) != 1 || inc.ByCategory[0].Name != "Salary" || inc.ByCategory[0].Amount != 50000 {
+		t.Errorf("income breakdown: %+v", inc)
+	}
+	if len(inc.Monthly) != 1 || inc.Monthly[0].Income != 50000 || inc.Monthly[0].Expense != 0 {
+		t.Errorf("income-only trend: %+v", inc.Monthly)
+	}
+}
+
+func TestAnalyticsHonoursFiltersAndEmpty(t *testing.T) {
+	x := seedTyped(t)
+	addPaid(t, x.food, x.foodSub, "2026-11-05", 100, pmUPI, riju)
+	addPaid(t, x.food, x.foodSub, "2026-12-05", 200, pmCash, maddy)
+
+	if a := analytics(t, "dateFrom=2026-12-01&dateTo=2026-12-31"); len(a.Monthly) != 1 || a.Monthly[0].Month != "2026-12" || a.ByCategory[0].Amount != 200 {
+		t.Errorf("date range: %+v", a)
+	}
+	if a := analytics(t, fmt.Sprintf("paidById=%d", riju)); len(a.ByPaidBy) != 1 || a.ByPaidBy[0].Name != "Riju" || a.ByCategory[0].Amount != 100 {
+		t.Errorf("payer filter: %+v", a)
+	}
+	if a := analytics(t, "paymentMethodId=none"); len(a.ByCategory) != 0 {
+		t.Errorf("no entries without a method: %+v", a)
+	}
+	if a := analytics(t, fmt.Sprintf("categoryId=%d&subcategoryId=%d", x.food, x.foodSub)); a.ByCategory[0].Amount != 300 {
+		t.Errorf("category filter: %+v", a)
+	}
+	// empty results are empty arrays, never null
+	r := call(t, "GET", "/api/v1/analytics?dateFrom=2000-01-01&dateTo=2000-01-31", nil)
+	for _, k := range []string{"byCategory", "byPaymentMethod", "byPaidBy", "monthly"} {
+		if arr, ok := r.Body[k].([]any); !ok || len(arr) != 0 {
+			t.Errorf("%s should be an empty array: %s", k, r.Raw)
+		}
+	}
+	for _, q := range []string{"categoryType=bogus", "dateFrom=nope", "dateFrom=2026-12-31&dateTo=2026-01-01"} {
+		if r := call(t, "GET", "/api/v1/analytics?"+q, nil); r.Status != 400 {
+			t.Errorf("%q should be 400, got %d", q, r.Status)
+		}
+	}
+}
+
+func TestAnalyticsLimitsMonthlyTrend(t *testing.T) {
+	x := seedTyped(t)
+	for m := 0; m < 40; m++ {
+		y, mo := 2023+m/12, m%12+1
+		addPaid(t, x.food, x.foodSub, fmt.Sprintf("%d-%02d-01", y, mo), 10, 0, 0)
+	}
+	a := analytics(t, "")
+	if len(a.Monthly) != 36 || a.Monthly[0].Month != "2023-05" || a.Monthly[35].Month != "2026-04" {
+		t.Errorf("want the latest 36 months, got %d: first %s last %s", len(a.Monthly), a.Monthly[0].Month, a.Monthly[len(a.Monthly)-1].Month)
+	}
+}

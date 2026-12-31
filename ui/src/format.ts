@@ -142,3 +142,31 @@ export const typeLabel = (t?: string) => (t === "INCOME" ? "Income" : t === "INV
 
 /** "+₹1,000.00" for income, plain otherwise. */
 export const signedAmount = (n: number, t?: string) => (t === "INCOME" ? "+" : "") + formatRupees(n);
+
+/** 4500 -> ₹4.5K, 250000 -> ₹2.5L, 12000000 -> ₹1.2Cr (axis labels) */
+export function compactRupees(n: number): string {
+  const sign = n < 0 ? "-" : "";
+  const v = Math.abs(n);
+  const f = (x: number, unit: string) => `${sign}₹${(Math.round(x * 10) / 10).toString()}${unit}`;
+  if (v >= 1e7) return f(v / 1e7, "Cr");
+  if (v >= 1e5) return f(v / 1e5, "L");
+  if (v >= 1e3) return f(v / 1e3, "K");
+  return `${sign}₹${Math.round(v)}`;
+}
+
+/** 2026-03 -> "Mar 26" */
+export function formatMonth(ym: string): string {
+  const [y, m] = ym.split("-").map(Number);
+  if (!y || !m) return ym;
+  return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-GB", { month: "short", year: "2-digit", timeZone: "UTC" });
+}
+
+/** A "nice" axis maximum and step for a chart whose largest value is `max`. */
+export function niceScale(max: number, ticks = 4): { top: number; step: number } {
+  if (!(max > 0)) return { top: 1, step: 1 / ticks };
+  const raw = max / ticks;
+  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
+  const frac = raw / pow;
+  const step = (frac <= 1 ? 1 : frac <= 2 ? 2 : frac <= 2.5 ? 2.5 : frac <= 5 ? 5 : 10) * pow;
+  return { top: step * Math.ceil(max / step), step };
+}

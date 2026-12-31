@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -10,12 +11,14 @@ import (
 )
 
 type fakeExpenseRepo struct {
-	totalsFilters []domain.ExpenseFilter
-	totals        domain.Totals
-	created       *domain.ExpenseInput
-	lastList      domain.ExpenseFilter
-	existing      *domain.Expense // returned by Get
-	err           error
+	totalsFilters   []domain.ExpenseFilter
+	totals          domain.Totals
+	created         *domain.ExpenseInput
+	lastList        domain.ExpenseFilter
+	analytics       domain.Analytics
+	analyticsFilter domain.ExpenseFilter
+	existing        *domain.Expense // returned by Get
+	err             error
 }
 
 func (f *fakeExpenseRepo) Create(_ context.Context, in domain.ExpenseInput) (*domain.Expense, error) {
@@ -35,6 +38,10 @@ func (f *fakeExpenseRepo) Update(_ context.Context, id int64, in domain.ExpenseI
 func (f *fakeExpenseRepo) Totals(_ context.Context, fl domain.ExpenseFilter) (domain.Totals, error) {
 	f.totalsFilters = append(f.totalsFilters, fl)
 	return f.totals, f.err
+}
+func (f *fakeExpenseRepo) Analytics(_ context.Context, fl domain.ExpenseFilter) (*domain.Analytics, error) {
+	f.analyticsFilter = fl
+	return &f.analytics, f.err
 }
 func (f *fakeExpenseRepo) Delete(context.Context, int64) error { return f.err }
 func (f *fakeExpenseRepo) List(_ context.Context, fl domain.ExpenseFilter) (*domain.ExpensePage, error) {
@@ -306,5 +313,32 @@ func TestSummaryValidatesFilter(t *testing.T) {
 func TestSavingsCanBeNegative(t *testing.T) {
 	if s := (domain.Totals{Income: 100, Expense: 250, Investment: 50}).Savings(); s != -150 {
 		t.Errorf("got %d", s)
+	}
+}
+
+func TestAnalyticsValidatesAndLimitsMonths(t *testing.T) {
+	repo := &fakeExpenseRepo{}
+	svc := NewExpenseService(repo, &fakeCatRepo{}, newMethods(), newPeople())
+	if _, err := svc.Analytics(context.Background(), domain.ExpenseFilter{CategoryType: "bogus"}); err == nil {
+		t.Error("an invalid category type must be rejected")
+	}
+	from, to := d(2026, 6, 1), d(2026, 1, 1)
+	if _, err := svc.Analytics(context.Background(), domain.ExpenseFilter{DateFrom: &from, DateTo: &to}); err == nil {
+		t.Error("an inverted date range must be rejected")
+	}
+	// the monthly trend keeps only the most recent months
+	for m := 0; m < 40; m++ {
+		repo.analytics.Monthly = append(repo.analytics.Monthly, domain.MonthTotals{Month: fmt.Sprintf("m%02d", m)})
+	}
+	cat := int64(3)
+	got, err := svc.Analytics(context.Background(), domain.ExpenseFilter{CategoryID: &cat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Monthly) != domain.MaxAnalyticsMonths || got.Monthly[0].Month != "m04" || got.Monthly[len(got.Monthly)-1].Month != "m39" {
+		t.Errorf("want the latest %d months, got %d starting %s", domain.MaxAnalyticsMonths, len(got.Monthly), got.Monthly[0].Month)
+	}
+	if repo.analyticsFilter.CategoryID == nil || *repo.analyticsFilter.CategoryID != 3 {
+		t.Error("filters must reach the repository")
 	}
 }

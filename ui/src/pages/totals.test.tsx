@@ -26,10 +26,11 @@ beforeEach(() => {
   vi.spyOn(api, "participants").mockResolvedValue([]);
   vi.spyOn(api, "listExpenses").mockResolvedValue(page);
   vi.spyOn(api, "summary").mockResolvedValue(summary);
+  vi.spyOn(api, "analytics").mockResolvedValue({ breakdownType: "EXPENSE", byCategory: [], byPaymentMethod: [], byPaidBy: [], monthly: [] });
 });
 afterEach(() => vi.restoreAllMocks());
 
-const renderList = (path = "/") => render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>);
+const renderList = (path = "/analytics") => render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>);
 const num = (s: string) => s.replace(/\s/g, "");
 
 describe("savings totals", () => {
@@ -53,7 +54,7 @@ describe("savings totals", () => {
   });
 
   it("requests the summary with the browser's date and the active filters", async () => {
-    renderList("/?categoryId=3&dateFrom=2026-12-01&page=2");
+    renderList("/analytics?categoryId=3&dateFrom=2026-12-01&page=2");
     await waitFor(() => expect(api.summary).toHaveBeenCalled());
     const [filters, today] = (api.summary as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(filters).toMatchObject({ categoryId: "3", dateFrom: "2026-12-01" });
@@ -72,7 +73,7 @@ describe("savings totals", () => {
 
 describe("amounts by category type", () => {
   it("marks income with + and tags income/investment rows", async () => {
-    renderList();
+    renderList("/");
     const salary = (await screen.findByText("Salary")).closest("tr")!;
     expect(within(salary).getByText(/^\+/)).toBeInTheDocument();
     expect(within(salary).getByText("Income")).toBeInTheDocument();

@@ -38,6 +38,8 @@ Required expense fields: `date`, `amount` (rupees), `categoryId`, `subcategoryId
 
 `make docker`, push the images to your registry, edit the placeholders in `deploy/k8s/moneyball.yaml` (DB host, secret, ingress host, image names) and `kubectl apply -f` it.
 
+The **Analytics** page (`/analytics`) shows the savings totals and charts for the same filters as the Expenses page; filters follow you between the two (spec section 22). Its data comes from `GET /api/v1/analytics`.
+
 The UI is responsive: on phones the expense list becomes cards, the filters collapse and the nav scrolls sideways (see spec §20).
 
 ## Android and iOS apps
