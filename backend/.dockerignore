@@ -1,3 +1,8 @@
 bin/
 integration/
 *_test.go
+**/*.log
+# local/production credentials must never be baked into an image
+config/config.secret.yaml
+config/config.local.yaml
+config/config.test.yaml

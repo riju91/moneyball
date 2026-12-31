@@ -1,4 +1,4 @@
-.PHONY: db-up db-down db-local run-backend run-ui test test-unit test-integration test-ui build docker
+.PHONY: docker-single db-up db-down db-local run-backend run-ui test test-unit test-integration test-ui build docker
 
 db-up:            ## Postgres via docker-compose
 	docker compose up -d postgres
@@ -26,3 +26,6 @@ build:
 docker:
 	docker build -t moneyball-backend:latest backend
 	docker build -t moneyball-ui:latest ui
+docker-single:     ## one image with API + UI (what Render/Fly.io build)
+	docker build -t moneyball:latest .
+

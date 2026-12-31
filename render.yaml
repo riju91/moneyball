@@ -1,0 +1,22 @@
+# Render Blueprint: one Docker web service running the API + UI.
+# Create it with: Render dashboard -> New -> Blueprint -> pick this repo.
+# Values marked `sync: false` are asked for in the dashboard and never stored in git.
+services:
+  - type: web
+    name: moneyball
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free              # free instances sleep when idle; use `starter` to keep it always on
+    healthCheckPath: /readyz
+    autoDeploy: true
+    envVars:
+      # database (Aiven PostgreSQL)
+      - { key: MONEYBALL_DATABASE_HOST, sync: false }
+      - { key: MONEYBALL_DATABASE_PORT, sync: false }
+      - { key: MONEYBALL_DATABASE_USER, sync: false }
+      - { key: MONEYBALL_DATABASE_PASSWORD, sync: false }
+      - { key: MONEYBALL_DATABASE_NAME, sync: false }
+      - { key: MONEYBALL_DATABASE_SSLMODE, value: require }
+      # the app has no user accounts: protect it with HTTP basic auth
+      - { key: MONEYBALL_AUTH_USERNAME, sync: false }
+      - { key: MONEYBALL_AUTH_PASSWORD, sync: false }

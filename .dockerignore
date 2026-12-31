@@ -1,0 +1,14 @@
+.git
+**/node_modules
+**/dist
+**/*.log
+**/.DS_Store
+# local/production credentials must never be baked into an image
+backend/config/config.secret.yaml
+backend/config/config.local.yaml
+backend/config/config.test.yaml
+backend/bin
+docs
+deploy
+backend/integration
+**/*_test.go

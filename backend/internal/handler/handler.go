@@ -25,6 +25,10 @@ type Deps struct {
 	Pinger         domain.Pinger
 	Logger         *slog.Logger
 	AllowedOrigins []string
+	// StaticDir serves a built UI (with SPA fallback) for every non-API route when set.
+	StaticDir string
+	// AuthUser/AuthPassword enable HTTP basic auth (except health probes) when both are set.
+	AuthUser, AuthPassword string
 }
 
 type Handler struct{ Deps }
@@ -38,6 +42,9 @@ func NewRouter(d Deps) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
 	r.Use(h.requestLog, cors(d.AllowedOrigins))
+	if d.AuthUser != "" && d.AuthPassword != "" {
+		r.Use(basicAuth(d.AuthUser, d.AuthPassword))
+	}
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
 	r.Get("/readyz", h.ready)
@@ -79,6 +86,9 @@ func NewRouter(d Deps) http.Handler {
 		r.Put("/subcategories/{id}", h.updateSubcategory)
 		r.Delete("/subcategories/{id}", h.deleteSubcategory)
 	})
+	if d.StaticDir != "" {
+		r.NotFound(spaHandler(d.StaticDir))
+	}
 	return r
 }
 

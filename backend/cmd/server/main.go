@@ -57,6 +57,11 @@ func run() error {
 		return err
 	}
 
+	if cfg.Auth.Enabled() {
+		logger.Info("basic auth enabled")
+	} else {
+		logger.Warn("no authentication configured: anyone who can reach this server can read and change the data")
+	}
 	catRepo := repository.NewCategoryRepo(pool)
 	pmRepo := repository.NewPaymentMethodRepo(pool)
 	peopleRepo := repository.NewParticipantRepo(pool)
@@ -69,6 +74,9 @@ func run() error {
 		Pinger:         pool,
 		Logger:         logger,
 		AllowedOrigins: cfg.Server.AllowedOrigins,
+		StaticDir:      cfg.Server.StaticDir,
+		AuthUser:       cfg.Auth.Username,
+		AuthPassword:   cfg.Auth.Password,
 	})
 	srv := &http.Server{
 		Addr: fmt.Sprintf(":%d", cfg.Server.Port), Handler: router,

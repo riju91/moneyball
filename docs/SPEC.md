@@ -225,3 +225,9 @@ Opening the expense list with no filters in the URL redirects to **the current m
 - List and summary accept `categoryType=INCOME|EXPENSE|INVESTMENT` (case-insensitive; anything else is a 400). It combines with every other filter (an incompatible category simply yields no rows) and drives the "Current filters" totals; the year-to-date and this-month panels still ignore filters.
 - Dashboard: a *Type* filter ("All types", Income, Expense, Investment) sits before *Category*. Choosing a type narrows the category list to that type and drops a selected category of another type; a selected category of the same type is kept. The type is kept in the URL like the other filters.
 
+## 19. Single-container deployment (Render / Fly.io) (v1.7)
+- **One image:** the root `Dockerfile` builds the UI and the API; the API serves the built UI from `server.staticDir` (`MONEYBALL_SERVER_STATICDIR`). Real files are served as-is (`/assets/*` cached for a year), every other `GET` falls back to `index.html` so client-side routes survive a reload; unknown `/api/*` paths and non-GET requests stay JSON 404s. Same origin, so no CORS. The Kubernetes manifests and the separate backend/UI Dockerfiles still work.
+- **Port:** `MONEYBALL_SERVER_PORT`, else the platform's `PORT`, else the file/default 8080.
+- **Optional basic auth:** when `MONEYBALL_AUTH_USERNAME` and `MONEYBALL_AUTH_PASSWORD` are both set, every route except `/healthz` and `/readyz` requires HTTP basic auth (constant-time comparison; 401 + `WWW-Authenticate`). Setting only one is a startup error. Without them the server logs a warning that it is open. Credentials come from the environment, not the config file.
+- **Secrets:** `.dockerignore` files keep `config.secret.yaml`, local and test configs out of every image; `render.yaml` and `fly.toml` contain no credentials.
+

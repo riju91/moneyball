@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"crypto/subtle"
 	"net/http"
 	"slices"
 	"time"
@@ -31,6 +32,29 @@ func cors(origins []string) func(http.Handler) http.Handler {
 					w.WriteHeader(http.StatusNoContent)
 					return
 				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// basicAuth protects everything except the health probes (and CORS preflights,
+// which carry no credentials and return no data).
+func basicAuth(user, pass string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || r.Method == http.MethodOptions {
+				next.ServeHTTP(w, r)
+				return
+			}
+			u, p, ok := r.BasicAuth()
+			// compare both fields in constant time, without short-circuiting
+			uOK := subtle.ConstantTimeCompare([]byte(u), []byte(user))
+			pOK := subtle.ConstantTimeCompare([]byte(p), []byte(pass))
+			if !ok || uOK&pOK != 1 {
+				w.Header().Set("WWW-Authenticate", `Basic realm="Moneyball", charset="UTF-8"`)
+				writeJSON(w, http.StatusUnauthorized, errorBody{errorDetail{Code: "UNAUTHORIZED", Message: "authentication required"}})
+				return
 			}
 			next.ServeHTTP(w, r)
 		})

@@ -15,6 +15,7 @@ type Config struct {
 	Server   Server   `yaml:"server"`
 	Database Database `yaml:"database"`
 	Log      Log      `yaml:"log"`
+	Auth     Auth     `yaml:"auth"`
 }
 
 type Server struct {
@@ -22,7 +23,19 @@ type Server struct {
 	ReadTimeout    time.Duration `yaml:"readTimeout"`
 	WriteTimeout   time.Duration `yaml:"writeTimeout"`
 	AllowedOrigins []string      `yaml:"allowedOrigins"`
+	// StaticDir, when set, is a built UI served by the API itself (single-container deploys).
+	StaticDir string `yaml:"staticDir"`
 }
+
+// Auth enables HTTP basic auth for everything except the health probes when both
+// fields are set. Intended to be supplied through the environment, not the file.
+type Auth struct {
+	Username string `yaml:"username"`
+	Password string `yaml:"password"`
+}
+
+// Enabled reports whether basic auth is configured.
+func (a Auth) Enabled() bool { return a.Username != "" && a.Password != "" }
 
 type Database struct {
 	Host     string `yaml:"host"`
@@ -98,6 +111,9 @@ func (c *Config) validate() error {
 	if c.Database.Host == "" || c.Database.User == "" || c.Database.Name == "" {
 		return fmt.Errorf("config: database host, user and name are required")
 	}
+	if (c.Auth.Username == "") != (c.Auth.Password == "") {
+		return fmt.Errorf("config: auth username and password must be set together")
+	}
 	return nil
 }
 
@@ -114,7 +130,11 @@ func applyEnv(c *Config) {
 			}
 		}
 	}
+	num("PORT", &c.Server.Port) // set by hosting platforms such as Render; MONEYBALL_SERVER_PORT wins
 	num("MONEYBALL_SERVER_PORT", &c.Server.Port)
+	str("MONEYBALL_SERVER_STATICDIR", &c.Server.StaticDir)
+	str("MONEYBALL_AUTH_USERNAME", &c.Auth.Username)
+	str("MONEYBALL_AUTH_PASSWORD", &c.Auth.Password)
 	str("MONEYBALL_DATABASE_HOST", &c.Database.Host)
 	num("MONEYBALL_DATABASE_PORT", &c.Database.Port)
 	str("MONEYBALL_DATABASE_USER", &c.Database.User)

@@ -38,6 +38,29 @@ Required expense fields: `date`, `amount` (rupees), `categoryId`, `subcategoryId
 
 `make docker`, push the images to your registry, edit the placeholders in `deploy/k8s/moneyball.yaml` (DB host, secret, ingress host, image names) and `kubectl apply -f` it.
 
+## Deploy on Render or Fly.io (single container)
+
+The root `Dockerfile` builds the React UI and the Go API into **one image**: the API serves the UI itself (`MONEYBALL_SERVER_STATICDIR`), so there is one service, one domain and no CORS. It listens on `$PORT` (Render sets it) or `MONEYBALL_SERVER_PORT`. Migrations run on start.
+
+Configuration is all environment variables (never commit them):
+
+| Variable | Value |
+|---|---|
+| `MONEYBALL_DATABASE_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_NAME` | your PostgreSQL (e.g. Aiven) |
+| `MONEYBALL_DATABASE_SSLMODE` | `require` (already set in `render.yaml` / `fly.toml`) |
+| `MONEYBALL_AUTH_USERNAME` / `MONEYBALL_AUTH_PASSWORD` | **set both**: turns on HTTP basic auth for the UI and API (health probes stay open). The app has no user accounts, so without this anyone with the URL can read and change your data. |
+
+**Render:** push the repo to GitHub, then Dashboard → New → Blueprint → select the repo. `render.yaml` defines the service; Render asks for the values marked `sync: false`. Free instances sleep when idle (first request is slow); use `plan: starter` to keep it awake.
+
+**Fly.io:**
+```bash
+fly launch --no-deploy --copy-config
+fly secrets set MONEYBALL_DATABASE_HOST=... MONEYBALL_DATABASE_PORT=... MONEYBALL_DATABASE_USER=... \
+  MONEYBALL_DATABASE_PASSWORD=... MONEYBALL_DATABASE_NAME=... MONEYBALL_AUTH_USERNAME=... MONEYBALL_AUTH_PASSWORD=...
+fly deploy
+```
+Allow the platform to reach the database (e.g. in Aiven's IP allow-list). Build locally with `make docker-single`.
+
 ## Production database config (local only)
 
 Production credentials live in `backend/config/config.secret.yaml`, which is gitignored and must never be committed. Run the API against it with `go run ./cmd/server --config config/config.secret.yaml` (from `backend/`).
