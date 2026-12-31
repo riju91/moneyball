@@ -145,8 +145,8 @@ function MethodForm({ initial, people, title, submitLabel, onSubmit, onCancel, r
         <input type="text" value={v.bankName} maxLength={100} placeholder="e.g. HDFC Bank" onChange={(e) => set("bankName", e.target.value)} />
       </Field>
       {card && (
-        <Field label="Last 4 digits *" error={errors.last4}>
-          <input type="text" inputMode="numeric" value={v.last4} maxLength={4} placeholder="1234"
+        <Field label="Last 4 digits" error={errors.last4}>
+          <input type="text" inputMode="numeric" value={v.last4} maxLength={4} placeholder="Optional, e.g. 1234"
             onChange={(e) => set("last4", e.target.value.replace(/\D/g, ""))} />
         </Field>
       )}

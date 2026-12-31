@@ -231,7 +231,6 @@ func TestPaymentMethodValidation(t *testing.T) {
 		{"missing type", func(m map[string]any) { delete(m, "type") }, "type"},
 		{"unknown type", func(m map[string]any) { m["type"] = "CHEQUE" }, "type"},
 		{"card without bank", func(m map[string]any) { delete(m, "bankName") }, "bankName"},
-		{"card without last4", func(m map[string]any) { delete(m, "last4") }, "last4"},
 		{"last4 too short", func(m map[string]any) { m["last4"] = "123" }, "last4"},
 		{"last4 not digits", func(m map[string]any) { m["last4"] = "12ab" }, "last4"},
 		{"last4 on UPI", func(m map[string]any) { m["type"] = "UPI" }, "last4"},
@@ -257,6 +256,46 @@ func TestPaymentMethodValidation(t *testing.T) {
 	}
 	if r := call(t, "POST", "/api/v1/payment-methods", map[string]any{"type": "UPI"}); r.Status != 201 {
 		t.Errorf("a bare UPI method is valid: %d %s", r.Status, r.Raw)
+	}
+}
+
+func TestCardLast4IsOptional(t *testing.T) {
+	seed(t)
+	// created without digits (missing, empty and blank all count as "not set")
+	for i, body := range []map[string]any{
+		{"type": "CREDIT_CARD", "bankName": "Amex"},
+		{"type": "CREDIT_CARD", "bankName": "Amex", "last4": ""},
+		{"type": "CREDIT_CARD", "bankName": "Amex", "last4": "   "},
+	} {
+		r := call(t, "POST", "/api/v1/payment-methods", body)
+		if r.Status != 201 || r.Body["last4"] != "" || r.Body["name"] != "Amex Credit Card" {
+			t.Fatalf("case %d: card without last4: %d %s", i, r.Status, r.Raw)
+		}
+	}
+	// the card is usable on an expense and shown without the "••" part
+	x := seed(t)
+	cid := id(call(t, "POST", "/api/v1/payment-methods", map[string]any{"type": "DEBIT_CARD", "bankName": "SBI", "nickname": "Daily"}).Body["id"])
+	r := call(t, "POST", "/api/v1/expenses", map[string]any{"date": "2026-03-01", "amount": 10, "categoryId": x.food, "subcategoryId": x.dining, "paymentMethodId": cid})
+	if r.Status != 201 || refName(r.Body["paymentMethod"]) != "Daily" {
+		t.Errorf("expense with a digits-less card: %d %s", r.Status, r.Raw)
+	}
+	// digits can be added later and removed again
+	up := call(t, "PUT", fmt.Sprintf("/api/v1/payment-methods/%d", cid), map[string]any{"type": "DEBIT_CARD", "bankName": "SBI", "last4": "4321"})
+	if up.Status != 200 || up.Body["last4"] != "4321" || up.Body["name"] != "SBI Debit Card ••4321" {
+		t.Errorf("add digits: %d %s", up.Status, up.Raw)
+	}
+	down := call(t, "PUT", fmt.Sprintf("/api/v1/payment-methods/%d", cid), map[string]any{"type": "DEBIT_CARD", "bankName": "SBI"})
+	if down.Status != 200 || down.Body["last4"] != "" || down.Body["name"] != "SBI Debit Card" {
+		t.Errorf("remove digits: %d %s", down.Status, down.Raw)
+	}
+	// when given they must still be exactly four digits, and only cards take them
+	for _, l4 := range []string{"1", "12345", "12a4"} {
+		if r := call(t, "POST", "/api/v1/payment-methods", map[string]any{"type": "CREDIT_CARD", "bankName": "Amex", "last4": l4}); r.Status != 400 || errFields(r)["last4"] == nil {
+			t.Errorf("last4 %q: %d", l4, r.Status)
+		}
+	}
+	if r := call(t, "POST", "/api/v1/payment-methods", map[string]any{"type": "NET_BANKING", "last4": "1234"}); r.Status != 400 {
+		t.Errorf("last4 on net banking: %d", r.Status)
 	}
 }
 

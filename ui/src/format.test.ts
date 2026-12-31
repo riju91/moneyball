@@ -87,10 +87,13 @@ describe("payment method helpers", () => {
     expect(validatePaymentMethod({ type: "UPI", bankName: "", last4: "" })).toEqual({});
     expect(validatePaymentMethod({ type: "NET_BANKING", bankName: "", last4: "" })).toEqual({});
     expect(validatePaymentMethod({ type: "CREDIT_CARD", bankName: "", last4: "" })).toEqual({
-      bankName: "Bank name is required for cards", last4: "Enter the last 4 digits of the card",
+      bankName: "Bank name is required for cards",
     });
     expect(validatePaymentMethod({ type: "DEBIT_CARD", bankName: "SBI", last4: "12a4" }).last4).toBeDefined();
     expect(validatePaymentMethod({ type: "DEBIT_CARD", bankName: "SBI", last4: "123" }).last4).toBeDefined();
+    // the digits are optional: a card with a bank name and no digits is valid
+    expect(validatePaymentMethod({ type: "CREDIT_CARD", bankName: "Amex", last4: "" })).toEqual({});
+    expect(validatePaymentMethod({ type: "CREDIT_CARD", bankName: "Amex", last4: "  " })).toEqual({});
     expect(validatePaymentMethod({ type: "DEBIT_CARD", bankName: " SBI ", last4: "1234" })).toEqual({});
     expect(validatePaymentMethod({ type: "", bankName: "", last4: "" }).type).toBeDefined();
   });

@@ -114,7 +114,7 @@ describe("payment methods page", () => {
     expect(old).toHaveTextContent("Expired");
   });
 
-  it("hides the last-4 field for non-card types and requires bank and digits for cards", async () => {
+  it("hides the last-4 field for non-card types and requires only the bank for cards", async () => {
     const create = vi.spyOn(api, "createPaymentMethod");
     renderAt("/payment-methods");
     const form = within(await screen.findByRole("form", { name: "New payment method" }));
@@ -123,8 +123,25 @@ describe("payment methods page", () => {
     expect(form.getByLabelText(/Last 4 digits/)).toBeInTheDocument();
     await userEvent.click(form.getByRole("button", { name: "Add payment method" }));
     expect(await form.findByText("Bank name is required for cards")).toBeInTheDocument();
-    expect(form.getByText("Enter the last 4 digits of the card")).toBeInTheDocument();
+    expect(form.queryByText(/last 4 digits of the card/)).not.toBeInTheDocument(); // digits are optional
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("saves a card without the last 4 digits, and rejects partial digits", async () => {
+    const create = vi.spyOn(api, "createPaymentMethod").mockResolvedValue(methods[2]);
+    renderAt("/payment-methods");
+    const form = within(await screen.findByRole("form", { name: "New payment method" }));
+    await userEvent.selectOptions(form.getByLabelText("Type"), "CREDIT_CARD");
+    expect(form.getByLabelText(/Last 4 digits/).closest("label")).not.toHaveTextContent("*");
+    await userEvent.type(form.getByLabelText(/Bank name/), "Amex");
+    await userEvent.type(form.getByLabelText(/Last 4 digits/), "12");
+    await userEvent.click(form.getByRole("button", { name: "Add payment method" }));
+    expect(await form.findByText("Enter exactly 4 digits")).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+
+    await userEvent.clear(form.getByLabelText(/Last 4 digits/));
+    await userEvent.click(form.getByRole("button", { name: "Add payment method" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ type: "CREDIT_CARD", bankName: "Amex", last4: "" })));
   });
 
   it("creates a card with owner, nickname and expiry", async () => {

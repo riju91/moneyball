@@ -32,7 +32,8 @@ export function validatePaymentMethod(f: { type: string; bankName: string; last4
   if (!f.type) e.type = "Select a type";
   if (isCardType(f.type)) {
     if (!f.bankName.trim()) e.bankName = "Bank name is required for cards";
-    if (!/^\d{4}$/.test(f.last4.trim())) e.last4 = "Enter the last 4 digits of the card";
+    // the last four digits are optional; when given they must be exactly four digits
+    if (f.last4.trim() && !/^\d{4}$/.test(f.last4.trim())) e.last4 = "Enter exactly 4 digits";
   }
   return e;
 }

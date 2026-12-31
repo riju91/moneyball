@@ -88,8 +88,9 @@ func (s *paymentMethodService) validate(ctx context.Context, in *domain.PaymentM
 		if in.BankName == "" {
 			ve.Add("bankName", "bank name is required for cards")
 		}
-		if !last4Re.MatchString(in.Last4) {
-			ve.Add("last4", "enter the last 4 digits of the card")
+		// the last four digits are optional; when given they must be exactly four digits
+		if in.Last4 != "" && !last4Re.MatchString(in.Last4) {
+			ve.Add("last4", "must be exactly 4 digits")
 		}
 	} else if in.Last4 != "" {
 		ve.Add("last4", "last 4 digits apply to cards only")

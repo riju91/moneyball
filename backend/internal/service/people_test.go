@@ -192,7 +192,9 @@ func TestPaymentMethodValidation(t *testing.T) {
 		}, ""},
 		{"bad type", func() domain.PaymentMethodInput { return domain.PaymentMethodInput{Type: "BITCOIN"} }, "type"},
 		{"card needs bank", func() domain.PaymentMethodInput { in := card(); in.BankName = " "; return in }, "bankName"},
-		{"card needs last4", func() domain.PaymentMethodInput { in := card(); in.Last4 = ""; return in }, "last4"},
+		{"card without last4 is fine", func() domain.PaymentMethodInput { in := card(); in.Last4 = ""; return in }, ""},
+		{"card with blank last4 is fine", func() domain.PaymentMethodInput { in := card(); in.Last4 = "  "; return in }, ""},
+		{"last4 too short", func() domain.PaymentMethodInput { in := card(); in.Last4 = "123"; return in }, "last4"},
 		{"last4 must be 4 digits", func() domain.PaymentMethodInput { in := card(); in.Last4 = "12a4"; return in }, "last4"},
 		{"last4 too long", func() domain.PaymentMethodInput { in := card(); in.Last4 = "12345"; return in }, "last4"},
 		{"last4 on non-card", func() domain.PaymentMethodInput {

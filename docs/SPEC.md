@@ -200,7 +200,7 @@ Supersedes the text `payment_method` column described in §4/§5.
 **Tables** (migration `005`)
 - `participants` (`id`, `name` – required, unique case-insensitively, ≤100 chars, timestamps). Seeded: **Riju**, **Maddy**.
 - `payment_methods` (`id`, `type` UPI | CASH | NET_BANKING | CREDIT_CARD | DEBIT_CARD | WALLET | OTHER, `bank_name`, `last4`, `nickname`, `belongs_to` → `participants` (nullable = shared), `expiry_date` (nullable), `is_active` default true, timestamps).
-  - Cards (`CREDIT_CARD`, `DEBIT_CARD`) **require** `bank_name` and a 4-digit `last4`; `last4` is rejected on other types. Nickname, owner and expiry are always optional.
+  - Cards (`CREDIT_CARD`, `DEBIT_CARD`) **require** `bank_name`; `last4` is optional, and when given must be exactly 4 digits (it is rejected on other types). Nickname, owner and expiry are always optional.
   - Display name = nickname, else `"<bank> <type>"`, followed by `••<last4>` when set (e.g. `HDFC Bank Credit Card ••1234`).
   - Seeded: UPI, Cash, Net Banking (shared), one credit card (HDFC Bank ••1234, Riju, exp. 2028-08-31, nickname "Riju's credit card") and one debit card (SBI ••5678, Maddy, exp. 2027-11-30, nickname "Maddy's debit card"). The card details are placeholders to be edited.
 - `expenses` and `recurring_expenses`: the old text `payment_method` column is **replaced** by `payment_method_id` → `payment_methods` (nullable, `ON DELETE RESTRICT`), and a new `paid_by_id` → `participants` (nullable, `ON DELETE RESTRICT`) records **who paid**. Both stay optional, so the required expense fields are unchanged (`date`, `amount`, `categoryId`, `subcategoryId`).
