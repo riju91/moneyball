@@ -25,9 +25,8 @@ afterEach(() => vi.restoreAllMocks());
 
 async function fillBasics() {
   await userEvent.type(screen.getAllByPlaceholderText("0.00")[0], "250");
-  const [cat, sub] = screen.getAllByRole("combobox");
-  await userEvent.selectOptions(cat, "1");
-  await userEvent.selectOptions(sub, "10");
+  await userEvent.selectOptions(await screen.findByRole("option", { name: "Food" }).then(() => screen.getByLabelText(/^Category\b(?! type)/)), "1");
+  await userEvent.selectOptions(screen.getByLabelText(/^Subcategory/), "10");
 }
 
 describe("recurring expense form", () => {
@@ -215,14 +214,14 @@ describe("add subcategory from the expense form", () => {
     });
     renderAt("/expenses/new");
     await screen.findByRole("heading", { name: "Add expense" });
-    const [cat, sub] = screen.getAllByRole("combobox");
-    expect(sub).toBeDisabled();
-    await userEvent.selectOptions(cat, "1");
-    await userEvent.selectOptions(screen.getAllByRole("combobox")[1], "__new__");
+    await screen.findByRole("option", { name: "Food" });
+    expect(screen.getByLabelText(/^Subcategory/)).toBeDisabled();
+    await userEvent.selectOptions(screen.getByLabelText(/^Category\b(?! type)/), "1");
+    await userEvent.selectOptions(screen.getByLabelText(/^Subcategory/), "__new__");
     await userEvent.type(screen.getByLabelText("New subcategory name"), "Coffee");
     await userEvent.click(screen.getByRole("button", { name: "Add" }));
     await waitFor(() => expect(create).toHaveBeenCalledWith(1, "Coffee"));
-    await waitFor(() => expect(screen.getAllByRole("combobox")[1]).toHaveValue("99"));
+    await waitFor(() => expect(screen.getByLabelText(/^Subcategory/)).toHaveValue("99"));
     expect(screen.queryByLabelText("New subcategory name")).not.toBeInTheDocument();
   });
 });
@@ -322,10 +321,72 @@ describe("category types", () => {
     expect(await screen.findByText(/cannot change the type/)).toBeInTheDocument();
   });
 
-  it("labels non-expense categories in the expense form", async () => {
-    categories.push({ id: 3, name: "Salary", color: "#16a34a", type: "INCOME", subcategories: [] });
+  it("offers only categories of the chosen type in the expense form", async () => {
+    categories.push({ id: 3, name: "Salary", color: "#16a34a", type: "INCOME", subcategories: [{ id: 30, categoryId: 3, name: "Monthly" }] });
+    categories.push({ id: 4, name: "Stocks", color: "#2563eb", type: "INVESTMENT", subcategories: [] });
     renderAt("/expenses/new");
-    expect(await screen.findByRole("option", { name: "Salary (Income)" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "Food" })).toBeInTheDocument();
+    const type = await screen.findByLabelText("Category type");
+    const category = screen.getByLabelText(/^Category\b(?! type)/);
+    // defaults to expense
+    expect(type).toHaveValue("EXPENSE");
+    await screen.findByRole("option", { name: "Food" });
+    expect(within(category).getByRole("option", { name: "Transport" })).toBeInTheDocument();
+    expect(within(category).queryByRole("option", { name: /Salary/ })).toBeNull();
+    expect(within(category).queryByRole("option", { name: /Stocks/ })).toBeNull();
+    // the dropdown lists all three types
+    expect(within(type).getAllByRole("option").map((o) => o.textContent)).toEqual(["Income", "Expense", "Investment"]);
+
+    await userEvent.selectOptions(type, "INCOME");
+    expect(within(category).getByRole("option", { name: "Salary" })).toBeInTheDocument();
+    expect(within(category).queryByRole("option", { name: "Food" })).toBeNull();
+    await userEvent.selectOptions(type, "INVESTMENT");
+    expect(within(category).getByRole("option", { name: "Stocks" })).toBeInTheDocument();
+    expect(within(category).queryByRole("option", { name: "Salary" })).toBeNull();
+  });
+
+  it("clears the chosen category and subcategory when the type changes, and submits an income entry", async () => {
+    categories.push({ id: 3, name: "Salary", color: "#16a34a", type: "INCOME", subcategories: [{ id: 30, categoryId: 3, name: "Monthly" }] });
+    const create = vi.spyOn(api, "createExpense").mockResolvedValue({ id: 1 } as never);
+    renderAt("/expenses/new");
+    await screen.findByRole("option", { name: "Food" });
+    await userEvent.selectOptions(screen.getByLabelText(/^Category\b(?! type)/), "1");
+    await userEvent.selectOptions(screen.getByLabelText(/^Subcategory/), "10");
+
+    await userEvent.selectOptions(screen.getByLabelText("Category type"), "INCOME");
+    expect(screen.getByLabelText(/^Category\b(?! type)/)).toHaveValue("");
+    expect(screen.getByLabelText(/^Subcategory/)).toHaveValue("");
+    expect(screen.getByLabelText(/^Subcategory/)).toBeDisabled();
+
+    await userEvent.type(screen.getAllByPlaceholderText("0.00")[0], "5000");
+    await userEvent.selectOptions(screen.getByLabelText(/^Category\b(?! type)/), "3");
+    await userEvent.selectOptions(screen.getByLabelText(/^Subcategory/), "30");
+    await userEvent.click(screen.getByRole("button", { name: "Add expense" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ categoryId: 3, subcategoryId: 30, amount: "5000" })));
+  });
+
+  it("keeps validation: a category is still required after picking a type", async () => {
+    const create = vi.spyOn(api, "createExpense");
+    renderAt("/expenses/new");
+    await screen.findByLabelText("Category type");
+    await userEvent.type(screen.getAllByPlaceholderText("0.00")[0], "10");
+    await userEvent.click(screen.getByRole("button", { name: "Add expense" }));
+    expect(await screen.findByText("Category is required")).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("shows the category's own type when editing, and says when a type has no categories", async () => {
+    categories.push({ id: 3, name: "Salary", color: "#16a34a", type: "INCOME", subcategories: [{ id: 30, categoryId: 3, name: "Monthly" }] });
+    vi.spyOn(api, "getExpense").mockResolvedValue({
+      id: 9, date: "2026-12-01", amount: 5000, description: "", recurringExpenseId: null, paymentMethod: null, paidBy: null,
+      category: { id: 3, name: "Salary", color: "#16a34a", type: "INCOME" }, subcategory: { id: 30, name: "Monthly" },
+    } as never);
+    renderAt("/expenses/9/edit");
+    await waitFor(() => expect(screen.getByLabelText("Category type")).toHaveValue("INCOME"));
+    expect(screen.getByLabelText(/^Category\b(?! type)/)).toHaveValue("3");
+    expect(screen.getByLabelText(/^Subcategory/)).toHaveValue("30");
+
+    await userEvent.selectOptions(screen.getByLabelText("Category type"), "INVESTMENT");
+    expect(screen.getByText(/No investment categories yet/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Add one" }).getAttribute("href")).toBe("/categories");
   });
 });

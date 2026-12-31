@@ -138,6 +138,8 @@ export function resolveLength(startISO: string, l: LengthInput): { count?: numbe
   return { count: c };
 }
 
+/** The category types, in the order the dropdowns list them. */
+export const CATEGORY_TYPES = ["INCOME", "EXPENSE", "INVESTMENT"] as const;
 export const typeLabel = (t?: string) => (t === "INCOME" ? "Income" : t === "INVESTMENT" ? "Investment" : "Expense");
 
 /** "+₹1,000.00" for income, plain otherwise. */

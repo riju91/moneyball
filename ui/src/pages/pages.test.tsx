@@ -95,7 +95,7 @@ describe("expense list", () => {
   it("applies the category filter through the API", async () => {
     renderApp();
     await screen.findByText("Dinner");
-    await userEvent.selectOptions(screen.getByLabelText("Category"), "1");
+    await userEvent.selectOptions(screen.getByLabelText(/^Category\b(?! type)/), "1");
     await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ categoryId: "1" })));
   });
 
@@ -106,7 +106,7 @@ describe("expense list", () => {
     ]);
     renderApp();
     await screen.findByText("Dinner");
-    const category = screen.getByLabelText("Category");
+    const category = screen.getByLabelText(/^Category\b(?! type)/);
     expect(within(category).getByText("Food")).toBeInTheDocument();
     expect(within(category).getByText("Salary")).toBeInTheDocument();
 
@@ -186,9 +186,9 @@ describe("expense form", () => {
     await screen.findByRole("heading", { name: "Add expense" });
     const [amount] = screen.getAllByPlaceholderText("0.00");
     await userEvent.type(amount, "250");
-    const selects = screen.getAllByRole("combobox");
-    await userEvent.selectOptions(selects[0], "1");
-    await userEvent.selectOptions(selects[1], "10");
+    await screen.findByRole("option", { name: "Food" });
+    await userEvent.selectOptions(screen.getByLabelText(/^Category\b(?! type)/), "1");
+    await userEvent.selectOptions(screen.getByLabelText(/^Subcategory/), "10");
     await userEvent.click(screen.getByRole("button", { name: "Add expense" }));
     await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({
       amount: "250", paymentMethodId: null, paidById: null, categoryId: 1, subcategoryId: 10,
@@ -204,7 +204,7 @@ describe("expense form", () => {
     expect(within(method).getByText("HDFC Bank Credit Card ••1234 — Riju")).toBeInTheDocument();
 
     await userEvent.type(screen.getAllByPlaceholderText("0.00")[0], "250");
-    await userEvent.selectOptions(screen.getByLabelText(/Category/), "1");
+    await userEvent.selectOptions(screen.getByLabelText(/^Category\b(?! type)/), "1");
     await userEvent.selectOptions(screen.getByLabelText(/Subcategory/), "10");
     await userEvent.selectOptions(method, "4");
     expect(screen.getByLabelText("Paid by")).toHaveValue("1"); // Riju owns the card

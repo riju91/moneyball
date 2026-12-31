@@ -258,3 +258,6 @@ Thin clients: [Capacitor](https://capacitorjs.com) wraps the same React UI. The 
   - The three breakdowns describe one category type: the type filter if set, otherwise expenses; titles say "Spending", "Income" or "Investments".
 - **API:** `GET /api/v1/analytics` takes the same filters as the list (pagination ignored) and returns `breakdownType`, `byCategory` (with colour), `byPaymentMethod`, `byPaidBy` (each `{id, name, amount, count}`, largest first, `id: null` = not specified) and `monthly` (`{month: "YYYY-MM", income, expense, investment}`, oldest first). Empty results are empty arrays. Invalid filters return 400.
 
+## 23. Category type on the expense form (v2.1)
+The add/edit expense form has a *Category type* dropdown (Income, Expense, Investment; default Expense) before *Category*. The category list shows only categories of the chosen type (the "(Income)" suffix is gone, the type is explicit). Changing the type clears a selected category and subcategory of another type. If a type has no categories the form says so with a link to the Categories page. Editing an entry opens with its category's type selected. The type itself is not stored on the entry: it is the category's type, so the API is unchanged.
+

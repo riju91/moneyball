@@ -4,8 +4,8 @@ import { api, ApiError } from "../api";
 import { useToast } from "../components/Toast";
 import SubcategorySelect from "../components/SubcategorySelect";
 import SeriesLength from "../components/SeriesLength";
-import { formatDate, resolveLength, todayISO, typeLabel, validateExpense, type LengthInput } from "../format";
-import type { Category, Frequency, Participant, PaymentMethod, Recurring } from "../types";
+import { CATEGORY_TYPES, formatDate, resolveLength, todayISO, typeLabel, validateExpense, type LengthInput } from "../format";
+import type { Category, CategoryType, Frequency, Participant, PaymentMethod, Recurring } from "../types";
 
 export default function ExpenseFormPage() {
   const { id } = useParams();
@@ -22,6 +22,7 @@ export default function ExpenseFormPage() {
   const [amount, setAmount] = useState("");
   const [paymentMethodId, setPaymentMethodId] = useState("");
   const [paidById, setPaidById] = useState("");
+  const [categoryType, setCategoryType] = useState<CategoryType>("EXPENSE"); // the category list shows only this type
   const [categoryId, setCategoryId] = useState("");
   const [subcategoryId, setSubcategoryId] = useState("");
   const [description, setDescription] = useState("");
@@ -36,6 +37,15 @@ export default function ExpenseFormPage() {
   const [seriesLength, setSeriesLength] = useState<LengthInput | null>(null);
   const [series, setSeries] = useState<Recurring | null>(null);
 
+  // only categories of the chosen type are offered; a missing type counts as an expense
+  const typedCategories = categories.filter((c) => (c.type ?? "EXPENSE") === categoryType);
+  const onTypeChange = (t: CategoryType) => {
+    setCategoryType(t);
+    // a selected category of another type no longer applies
+    const current = categories.find((c) => String(c.id) === categoryId);
+    if (current && (current.type ?? "EXPENSE") !== t) { setCategoryId(""); setSubcategoryId(""); }
+  };
+
   useEffect(() => {
     Promise.all([api.categories(), api.paymentMethods(), api.participants(), id ? api.getExpense(id) : Promise.resolve(null)])
       .then(([cats, pms, ppl, exp]) => {
@@ -47,6 +57,7 @@ export default function ExpenseFormPage() {
           setAmount(exp.amount.toFixed(2));
           setPaymentMethodId(exp.paymentMethod ? String(exp.paymentMethod.id) : "");
           setPaidById(exp.paidBy ? String(exp.paidBy.id) : "");
+          setCategoryType(exp.category.type ?? "EXPENSE");
           setCategoryId(String(exp.category.id));
           setSubcategoryId(String(exp.subcategory.id));
           setDescription(exp.description);
@@ -182,11 +193,19 @@ export default function ExpenseFormPage() {
         <Field label="Amount (₹)" required error={errors.amount}>
           <input inputMode="decimal" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
         </Field>
+        <Field label="Category type">
+          <select value={categoryType} onChange={(e) => onTypeChange(e.target.value as CategoryType)}>
+            {CATEGORY_TYPES.map((t) => <option key={t} value={t}>{typeLabel(t)}</option>)}
+          </select>
+        </Field>
         <Field label="Category" required error={errors.categoryId}>
           <select value={categoryId} onChange={(e) => { setCategoryId(e.target.value); setSubcategoryId(""); }}>
             <option value="">Select category</option>
-            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}{c.type !== "EXPENSE" ? ` (${typeLabel(c.type)})` : ""}</option>)}
+            {typedCategories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
+          {categories.length > 0 && typedCategories.length === 0 && (
+            <small className="muted">No {typeLabel(categoryType).toLowerCase()} categories yet. <Link to="/categories">Add one</Link></small>
+          )}
         </Field>
         <Field label="Subcategory" required error={errors.subcategoryId}>
           <SubcategorySelect category={categories.find((c) => String(c.id) === categoryId)}
