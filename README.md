@@ -29,10 +29,10 @@ make test-ui            # Vitest
 
 ## API (prefix `/api/v1`)
 
-`POST/GET/PUT/DELETE /expenses[/{id}]`, `GET /expenses?page&pageSize&categoryId&subcategoryId&dateFrom&dateTo&paymentMethod&sort`,
-`GET /categories`, category/subcategory CRUD (categories have a `type`: `INCOME`, `EXPENSE` (default) or `INVESTMENT`), `GET /summary` (year-to-date, current-month and filtered totals; savings = income − expenses), `GET /payment-methods`, plus `/healthz` and `/readyz`.
+`POST/GET/PUT/DELETE /expenses[/{id}]`, `GET /expenses?page&pageSize&categoryId&subcategoryId&dateFrom&dateTo&paymentMethodId&paidById&sort`,
+`GET /categories`, category/subcategory CRUD (categories have a `type`: `INCOME`, `EXPENSE` (default) or `INVESTMENT`), `GET /summary` (year-to-date, current-month and filtered totals; savings = income − expenses), CRUD on `/payment-methods` (cards carry bank, last 4 digits, nickname, owner, expiry, active flag) and `/participants`, `GET /payment-method-types`, plus `/healthz` and `/readyz`.
 `POST/GET/PUT/DELETE /recurring-expenses[/{id}]` (create a weekly/monthly series of 2–52 entries; give an end date *or* a count (end date ≤ 2 years from the start); `PUT` bulk-edits all entries and can lengthen/shorten the series, `DELETE` removes it), `GET /categories/{id}`.
-Required expense fields: `date`, `amount` (rupees), `categoryId`, `subcategoryId`; `paymentMethod` and `description` are optional.
+Required expense fields: `date`, `amount` (rupees), `categoryId`, `subcategoryId`; `paymentMethodId`, `paidById` (a participant) and `description` are optional.
 
 ## Deploy (Kubernetes)
 

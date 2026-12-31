@@ -1,10 +1,11 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { api } from "../api";
 import type { ExpensePage } from "../types";
+import { methods, people } from "../testdata";
 
 const categories = [
   { id: 1, name: "Food", color: "#f97316", type: "EXPENSE" as const, subcategories: [{ id: 10, categoryId: 1, name: "Dining" }] },
@@ -12,8 +13,8 @@ const categories = [
 ];
 const page: ExpensePage = {
   items: [
-    { id: 5, date: "2026-03-04", paymentMethod: "UPI", amount: 450.5, category: { id: 1, name: "Food", color: "#f97316" }, subcategory: { id: 10, name: "Dining" }, description: "Dinner", recurringExpenseId: null },
-    { id: 6, date: "2026-03-03", paymentMethod: null, amount: 99, category: { id: 2, name: "Transport" }, subcategory: { id: 20, name: "Fuel" }, description: "", recurringExpenseId: null },
+    { id: 5, date: "2026-03-04", paymentMethod: { id: 1, name: "UPI", type: "UPI" as const }, paidBy: { id: 1, name: "Riju" }, amount: 450.5, category: { id: 1, name: "Food", color: "#f97316" }, subcategory: { id: 10, name: "Dining" }, description: "Dinner", recurringExpenseId: null },
+    { id: 6, date: "2026-03-03", paymentMethod: null, paidBy: null, amount: 99, category: { id: 2, name: "Transport" }, subcategory: { id: 20, name: "Fuel" }, description: "", recurringExpenseId: null },
   ],
   page: 1, pageSize: 20, totalItems: 2, totalPages: 1, totalAmount: 549.5,
 };
@@ -24,7 +25,8 @@ function renderApp(path = "/") {
 
 beforeEach(() => {
   vi.spyOn(api, "categories").mockResolvedValue(categories);
-  vi.spyOn(api, "paymentMethods").mockResolvedValue(["UPI", "CASH"]);
+  vi.spyOn(api, "paymentMethods").mockResolvedValue(methods);
+  vi.spyOn(api, "participants").mockResolvedValue(people);
   vi.spyOn(api, "listExpenses").mockResolvedValue(page);
   vi.spyOn(api, "summary").mockResolvedValue({
     ytd: { income: 100000, expense: 25000.5, investment: 10000, savings: 74999.5 },
@@ -38,8 +40,11 @@ describe("expense list", () => {
   it("renders entries, shows a dash for missing payment method, and totals", async () => {
     renderApp();
     expect(await screen.findByText("Dinner")).toBeInTheDocument();
-    expect(screen.getByText("UPI")).toBeInTheDocument();
+    const table = within(screen.getByRole("table"));
+    expect(table.getByText("UPI")).toBeInTheDocument();
+    expect(table.getByText("Riju")).toBeInTheDocument(); // paid by
     expect(screen.getByTitle("Payment method not specified")).toBeInTheDocument();
+    expect(screen.getByTitle("Not specified")).toBeInTheDocument();
     expect(screen.getAllByText(/549\.50/).length).toBeGreaterThan(0);
   });
 
@@ -48,6 +53,26 @@ describe("expense list", () => {
     await screen.findByText("Dinner");
     await userEvent.selectOptions(screen.getAllByRole("combobox")[0], "1");
     await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ categoryId: "1" })));
+  });
+
+  it("filters by payment method and payer, including 'not specified'", async () => {
+    renderApp();
+    await screen.findByText("Dinner");
+    await userEvent.selectOptions(screen.getByLabelText("Payment method"), "4");
+    await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ paymentMethodId: "4" })));
+    await userEvent.selectOptions(screen.getByLabelText("Paid by"), "2");
+    await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ paymentMethodId: "4", paidById: "2" })));
+    expect(api.summary).toHaveBeenLastCalledWith(expect.objectContaining({ paidById: "2" }), expect.any(String));
+    await userEvent.selectOptions(screen.getByLabelText("Payment method"), "none");
+    await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ paymentMethodId: "none" })));
+    await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ paymentMethodId: "", paidById: "" })));
+  });
+
+  it("lists inactive methods in the filter so old entries can still be found", async () => {
+    renderApp();
+    await screen.findByText("Dinner");
+    expect(within(screen.getByLabelText("Payment method")).getByText(/Old SBI Debit Card .*\(inactive\)/)).toBeInTheDocument();
   });
 
   it("opens the edit page when a row is clicked", async () => {
@@ -86,7 +111,50 @@ describe("expense form", () => {
     await userEvent.selectOptions(selects[1], "10");
     await userEvent.click(screen.getByRole("button", { name: "Add expense" }));
     await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({
-      amount: "250", paymentMethod: null, categoryId: 1, subcategoryId: 10,
+      amount: "250", paymentMethodId: null, paidById: null, categoryId: 1, subcategoryId: 10,
     })));
+  });
+
+  it("offers only active payment methods and pre-fills the payer from the card's owner", async () => {
+    const create = vi.spyOn(api, "createExpense").mockResolvedValue(page.items[0]);
+    renderApp("/expenses/new");
+    await screen.findByRole("heading", { name: "Add expense" });
+    const method = screen.getByLabelText(/Payment method/);
+    expect(within(method).queryByText(/Old SBI/)).not.toBeInTheDocument(); // inactive
+    expect(within(method).getByText("HDFC Bank Credit Card ••1234 — Riju")).toBeInTheDocument();
+
+    await userEvent.type(screen.getAllByPlaceholderText("0.00")[0], "250");
+    await userEvent.selectOptions(screen.getByLabelText(/Category/), "1");
+    await userEvent.selectOptions(screen.getByLabelText(/Subcategory/), "10");
+    await userEvent.selectOptions(method, "4");
+    expect(screen.getByLabelText("Paid by")).toHaveValue("1"); // Riju owns the card
+    await userEvent.selectOptions(screen.getByLabelText("Paid by"), "2"); // can be overridden
+    await userEvent.click(screen.getByRole("button", { name: "Add expense" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      paymentMethodId: 4, paidById: 2, categoryId: 1, subcategoryId: 10,
+    })));
+  });
+
+  it("does not overwrite a payer that was already chosen", async () => {
+    renderApp("/expenses/new");
+    await screen.findByRole("heading", { name: "Add expense" });
+    await userEvent.selectOptions(screen.getByLabelText("Paid by"), "2");
+    await userEvent.selectOptions(screen.getByLabelText(/Payment method/), "4");
+    expect(screen.getByLabelText("Paid by")).toHaveValue("2");
+  });
+
+  it("keeps an inactive payment method selectable when editing an entry that uses it", async () => {
+    const update = vi.spyOn(api, "updateExpense").mockResolvedValue(page.items[0]);
+    vi.spyOn(api, "getExpense").mockResolvedValue({
+      ...page.items[0], paymentMethod: { id: 6, name: "Old SBI Debit Card ••9999", type: "DEBIT_CARD" }, paidBy: { id: 2, name: "Maddy" },
+    });
+    renderApp("/expenses/5/edit");
+    await screen.findByRole("heading", { name: "Edit expense" });
+    const method = screen.getByLabelText(/Payment method/);
+    expect(method).toHaveValue("6");
+    expect(within(method).getByText(/Old SBI Debit Card .*\(inactive\)/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Paid by")).toHaveValue("2");
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith("5", expect.objectContaining({ paymentMethodId: 6, paidById: 2 })));
   });
 });

@@ -27,3 +27,12 @@ func mapErr(err error) error {
 	}
 	return err
 }
+
+// conflictMsg is mapErr, but a conflict carries a specific user-facing message.
+func conflictMsg(err error, msg string) error {
+	if mapped := mapErr(err); errors.Is(mapped, domain.ErrConflict) {
+		return &domain.ConflictError{Msg: msg}
+	} else {
+		return mapped
+	}
+}

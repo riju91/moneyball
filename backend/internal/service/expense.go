@@ -3,6 +3,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -17,22 +18,53 @@ const (
 	MaxDescription = 500
 )
 
-type expenseService struct {
-	expenses   domain.ExpenseRepository
+// refRepos are the lookup repositories an expense payload is validated against.
+type refRepos struct {
 	categories domain.CategoryRepository
+	methods    domain.PaymentMethodRepository
+	people     domain.ParticipantRepository
 }
 
-func NewExpenseService(e domain.ExpenseRepository, c domain.CategoryRepository) domain.ExpenseService {
-	return &expenseService{expenses: e, categories: c}
+type expenseService struct {
+	expenses domain.ExpenseRepository
+	refRepos
 }
 
-func (s *expenseService) validate(ctx context.Context, in *domain.ExpenseInput) error {
-	return validateExpenseInput(ctx, s.categories, in, true)
+func NewExpenseService(e domain.ExpenseRepository, c domain.CategoryRepository,
+	m domain.PaymentMethodRepository, p domain.ParticipantRepository) domain.ExpenseService {
+	return &expenseService{expenses: e, refRepos: refRepos{categories: c, methods: m, people: p}}
+}
+
+// checkRefs validates the optional payment method and payer. An inactive payment
+// method is refused unless it is keepMethod (the one the entry already uses).
+func checkRefs(ctx context.Context, rr refRepos, in *domain.ExpenseInput, keepMethod *int64, ve *domain.ValidationError) error {
+	if id := in.PaymentMethodID; id != nil {
+		if *id <= 0 {
+			ve.Add("paymentMethodId", "invalid payment method")
+		} else if m, err := rr.methods.Get(ctx, *id); errors.Is(err, domain.ErrNotFound) {
+			ve.Add("paymentMethodId", "payment method does not exist")
+		} else if err != nil {
+			return err
+		} else if !m.IsActive && (keepMethod == nil || *keepMethod != *id) {
+			ve.Add("paymentMethodId", "payment method is inactive")
+		}
+	}
+	if id := in.PaidByID; id != nil {
+		if *id <= 0 {
+			ve.Add("paidById", "invalid participant")
+		} else if _, err := rr.people.Get(ctx, *id); errors.Is(err, domain.ErrNotFound) {
+			ve.Add("paidById", "participant does not exist")
+		} else if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // validateExpenseInput checks an expense payload; shared with recurring series.
 // The date is only checked when requireDate is set (bulk series edits have none).
-func validateExpenseInput(ctx context.Context, cats domain.CategoryRepository, in *domain.ExpenseInput, requireDate bool) error {
+func validateExpenseInput(ctx context.Context, rr refRepos, in *domain.ExpenseInput, requireDate bool, keepMethod *int64) error {
+	cats := rr.categories
 	ve := domain.NewValidationError()
 	if requireDate && in.Date.IsZero() {
 		ve.Add("date", "date is required")
@@ -42,12 +74,8 @@ func validateExpenseInput(ctx context.Context, cats domain.CategoryRepository, i
 	} else if in.AmountPaise > MaxAmountPaise {
 		ve.Add("amount", "amount is too large")
 	}
-	if in.PaymentMethod != nil {
-		if *in.PaymentMethod == "" {
-			in.PaymentMethod = nil // blank == not specified
-		} else if !domain.IsValidPaymentMethod(*in.PaymentMethod) {
-			ve.Add("paymentMethod", fmt.Sprintf("must be one of %v", domain.PaymentMethods))
-		}
+	if err := checkRefs(ctx, rr, in, keepMethod, ve); err != nil {
+		return err
 	}
 	if len(in.Description) > MaxDescription {
 		ve.Add("description", fmt.Sprintf("must be at most %d characters", MaxDescription))
@@ -74,7 +102,7 @@ func validateExpenseInput(ctx context.Context, cats domain.CategoryRepository, i
 }
 
 func (s *expenseService) Create(ctx context.Context, in domain.ExpenseInput) (*domain.Expense, error) {
-	if err := s.validate(ctx, &in); err != nil {
+	if err := validateExpenseInput(ctx, s.refRepos, &in, true, nil); err != nil {
 		return nil, err
 	}
 	return s.expenses.Create(ctx, in)
@@ -85,7 +113,17 @@ func (s *expenseService) Get(ctx context.Context, id int64) (*domain.Expense, er
 }
 
 func (s *expenseService) Update(ctx context.Context, id int64, in domain.ExpenseInput) (*domain.Expense, error) {
-	if err := s.validate(ctx, &in); err != nil {
+	var keep *int64
+	if in.PaymentMethodID != nil {
+		cur, err := s.expenses.Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if cur.PaymentMethod != nil {
+			keep = &cur.PaymentMethod.ID
+		}
+	}
+	if err := validateExpenseInput(ctx, s.refRepos, &in, true, keep); err != nil {
 		return nil, err
 	}
 	return s.expenses.Update(ctx, id, in)
@@ -117,8 +155,8 @@ func normalizeFilter(f domain.ExpenseFilter) (domain.ExpenseFilter, *domain.Vali
 	if f.DateFrom != nil && f.DateTo != nil && f.DateFrom.After(*f.DateTo) {
 		ve.Add("dateFrom", "dateFrom must not be after dateTo")
 	}
-	if f.PaymentMethod != nil && *f.PaymentMethod != domain.PaymentMethodNone && !domain.IsValidPaymentMethod(*f.PaymentMethod) {
-		ve.Add("paymentMethod", "invalid payment method")
+	if f.NoPaymentMethod && f.PaymentMethodID != nil {
+		ve.Add("paymentMethodId", "cannot combine a payment method with 'none'")
 	}
 	return f, ve
 }

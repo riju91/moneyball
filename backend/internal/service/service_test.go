@@ -14,6 +14,7 @@ type fakeExpenseRepo struct {
 	totals        domain.Totals
 	created       *domain.ExpenseInput
 	lastList      domain.ExpenseFilter
+	existing      *domain.Expense // returned by Get
 	err           error
 }
 
@@ -22,7 +23,10 @@ func (f *fakeExpenseRepo) Create(_ context.Context, in domain.ExpenseInput) (*do
 	return &domain.Expense{ID: 1, AmountPaise: in.AmountPaise}, f.err
 }
 func (f *fakeExpenseRepo) Get(context.Context, int64) (*domain.Expense, error) {
-	return nil, domain.ErrNotFound
+	if f.existing == nil {
+		return nil, domain.ErrNotFound
+	}
+	return f.existing, nil
 }
 func (f *fakeExpenseRepo) Update(_ context.Context, id int64, in domain.ExpenseInput) (*domain.Expense, error) {
 	f.created = &in
@@ -98,9 +102,12 @@ func TestCreateExpense(t *testing.T) {
 		wantField string // "" == success
 	}{
 		{"valid without payment method", func(*domain.ExpenseInput) {}, true, ""},
-		{"valid with payment method", func(in *domain.ExpenseInput) { in.PaymentMethod = ptr("UPI") }, true, ""},
-		{"blank payment method becomes nil", func(in *domain.ExpenseInput) { in.PaymentMethod = ptr("") }, true, ""},
-		{"invalid payment method", func(in *domain.ExpenseInput) { in.PaymentMethod = ptr("BITCOIN") }, true, "paymentMethod"},
+		{"valid with payment method", func(in *domain.ExpenseInput) { in.PaymentMethodID = ptr64(1) }, true, ""},
+		{"valid with payer", func(in *domain.ExpenseInput) { in.PaidByID = ptr64(2) }, true, ""},
+		{"unknown payment method", func(in *domain.ExpenseInput) { in.PaymentMethodID = ptr64(99) }, true, "paymentMethodId"},
+		{"inactive payment method", func(in *domain.ExpenseInput) { in.PaymentMethodID = ptr64(2) }, true, "paymentMethodId"},
+		{"non-positive payment method", func(in *domain.ExpenseInput) { in.PaymentMethodID = ptr64(0) }, true, "paymentMethodId"},
+		{"unknown payer", func(in *domain.ExpenseInput) { in.PaidByID = ptr64(99) }, true, "paidById"},
 		{"missing date", func(in *domain.ExpenseInput) { in.Date = time.Time{} }, true, "date"},
 		{"zero amount", func(in *domain.ExpenseInput) { in.AmountPaise = 0 }, true, "amount"},
 		{"negative amount", func(in *domain.ExpenseInput) { in.AmountPaise = -5 }, true, "amount"},
@@ -112,16 +119,13 @@ func TestCreateExpense(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &fakeExpenseRepo{}
-			svc := NewExpenseService(repo, &fakeCatRepo{belongs: tc.belongs})
+			svc := NewExpenseService(repo, &fakeCatRepo{belongs: tc.belongs}, newMethods(), newPeople())
 			in := validInput()
 			tc.mutate(&in)
 			_, err := svc.Create(context.Background(), in)
 			if tc.wantField == "" {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
-				}
-				if repo.created.PaymentMethod != nil && *repo.created.PaymentMethod == "" {
-					t.Error("blank payment method should be normalised to nil")
 				}
 				return
 			}
@@ -137,7 +141,7 @@ func TestCreateExpense(t *testing.T) {
 
 func TestUpdateExpenseValidatesAndPropagatesNotFound(t *testing.T) {
 	repo := &fakeExpenseRepo{err: domain.ErrNotFound}
-	svc := NewExpenseService(repo, &fakeCatRepo{belongs: true})
+	svc := NewExpenseService(repo, &fakeCatRepo{belongs: true}, newMethods(), newPeople())
 	if _, err := svc.Update(context.Background(), 9, validInput()); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("want ErrNotFound, got %v", err)
 	}
@@ -148,7 +152,7 @@ func TestUpdateExpenseValidatesAndPropagatesNotFound(t *testing.T) {
 
 func TestListDefaultsAndLimits(t *testing.T) {
 	repo := &fakeExpenseRepo{}
-	svc := NewExpenseService(repo, &fakeCatRepo{})
+	svc := NewExpenseService(repo, &fakeCatRepo{}, newMethods(), newPeople())
 	if _, err := svc.List(context.Background(), domain.ExpenseFilter{}); err != nil {
 		t.Fatal(err)
 	}
@@ -162,17 +166,17 @@ func TestListDefaultsAndLimits(t *testing.T) {
 }
 
 func TestListValidation(t *testing.T) {
-	svc := NewExpenseService(&fakeExpenseRepo{}, &fakeCatRepo{})
+	svc := NewExpenseService(&fakeExpenseRepo{}, &fakeCatRepo{}, newMethods(), newPeople())
 	from := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	_, err := svc.List(context.Background(), domain.ExpenseFilter{DateFrom: &from, DateTo: &to})
 	fields(t, err)
 	_, err = svc.List(context.Background(), domain.ExpenseFilter{Sort: "bogus"})
 	fields(t, err)
-	_, err = svc.List(context.Background(), domain.ExpenseFilter{PaymentMethod: ptr("XYZ")})
+	_, err = svc.List(context.Background(), domain.ExpenseFilter{PaymentMethodID: ptr64(1), NoPaymentMethod: true})
 	fields(t, err)
-	if _, err = svc.List(context.Background(), domain.ExpenseFilter{PaymentMethod: ptr(domain.PaymentMethodNone)}); err != nil {
-		t.Errorf("NONE should be accepted: %v", err)
+	if _, err = svc.List(context.Background(), domain.ExpenseFilter{NoPaymentMethod: true}); err != nil {
+		t.Errorf("no-payment-method filter should be accepted: %v", err)
 	}
 }
 
@@ -246,7 +250,7 @@ func TestCategoryTypeChangeRules(t *testing.T) {
 
 func TestSummaryScopes(t *testing.T) {
 	repo := &fakeExpenseRepo{totals: domain.Totals{Income: 100000, Expense: 40000, Investment: 20000}}
-	svc := NewExpenseService(repo, &fakeCatRepo{})
+	svc := NewExpenseService(repo, &fakeCatRepo{}, newMethods(), newPeople())
 	cat := int64(7)
 	from := d(2026, 12, 5)
 	got, err := svc.Summary(context.Background(), domain.ExpenseFilter{CategoryID: &cat, DateFrom: &from}, d(2026, 12, 26))
@@ -273,7 +277,7 @@ func TestSummaryScopes(t *testing.T) {
 
 func TestSummaryMonthEnds(t *testing.T) {
 	repo := &fakeExpenseRepo{}
-	svc := NewExpenseService(repo, &fakeCatRepo{})
+	svc := NewExpenseService(repo, &fakeCatRepo{}, newMethods(), newPeople())
 	_, _ = svc.Summary(context.Background(), domain.ExpenseFilter{}, d(2028, 2, 10)) // leap year
 	if m := repo.totalsFilters[1]; !m.DateTo.Equal(d(2028, 2, 29)) {
 		t.Errorf("leap February ends %v", m.DateTo)
@@ -281,7 +285,7 @@ func TestSummaryMonthEnds(t *testing.T) {
 }
 
 func TestSummaryValidatesFilter(t *testing.T) {
-	svc := NewExpenseService(&fakeExpenseRepo{}, &fakeCatRepo{})
+	svc := NewExpenseService(&fakeExpenseRepo{}, &fakeCatRepo{}, newMethods(), newPeople())
 	from, to := d(2026, 3, 1), d(2026, 1, 1)
 	_, err := svc.Summary(context.Background(), domain.ExpenseFilter{DateFrom: &from, DateTo: &to}, d(2026, 6, 1))
 	fields(t, err)

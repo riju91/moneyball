@@ -66,7 +66,7 @@ func TestRecurringCreateByOccurrences(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &fakeRecurringRepo{}
-			svc := NewRecurringService(repo, &fakeCatRepo{belongs: tc.belongs})
+			svc := NewRecurringService(repo, &fakeCatRepo{belongs: tc.belongs}, newMethods(), newPeople())
 			_, err := svc.Create(context.Background(), tc.in)
 			if tc.wantField == "" {
 				if err != nil {
@@ -104,7 +104,7 @@ func TestRecurringCreateByEndDate(t *testing.T) {
 	for _, tc := range ok {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &fakeRecurringRepo{}
-			_, err := NewRecurringService(repo, &fakeCatRepo{belongs: true}).Create(context.Background(), tc.in)
+			_, err := NewRecurringService(repo, &fakeCatRepo{belongs: true}, newMethods(), newPeople()).Create(context.Background(), tc.in)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -132,7 +132,7 @@ func TestRecurringCreateByEndDate(t *testing.T) {
 	for _, tc := range bad {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &fakeRecurringRepo{}
-			_, err := NewRecurringService(repo, &fakeCatRepo{belongs: true}).Create(context.Background(), tc.in)
+			_, err := NewRecurringService(repo, &fakeCatRepo{belongs: true}, newMethods(), newPeople()).Create(context.Background(), tc.in)
 			if _, ok := fields(t, err)[tc.wantField]; !ok {
 				t.Fatalf("expected %q error, got %v", tc.wantField, err)
 			}
@@ -144,7 +144,7 @@ func TestRecurringCreateByEndDate(t *testing.T) {
 }
 
 func TestRecurringCreateNeedsExactlyOneOfEndOrCount(t *testing.T) {
-	svc := NewRecurringService(&fakeRecurringRepo{}, &fakeCatRepo{belongs: true})
+	svc := NewRecurringService(&fakeRecurringRepo{}, &fakeCatRepo{belongs: true}, newMethods(), newPeople())
 	both := recurringInput("WEEKLY", 5)
 	end := d(2026, 3, 1)
 	both.EndDate = &end
@@ -160,7 +160,7 @@ func TestRecurringCreateNeedsExactlyOneOfEndOrCount(t *testing.T) {
 func TestRecurringCreateReportsAllErrorsTogether(t *testing.T) {
 	in := recurringInput("DAILY", 99)
 	in.AmountPaise = 0
-	svc := NewRecurringService(&fakeRecurringRepo{}, &fakeCatRepo{belongs: true})
+	svc := NewRecurringService(&fakeRecurringRepo{}, &fakeCatRepo{belongs: true}, newMethods(), newPeople())
 	_, err := svc.Create(context.Background(), in)
 	f := fields(t, err)
 	for _, k := range []string{"amount", "frequency", "occurrences"} {
@@ -180,14 +180,10 @@ func baseUpdate() domain.RecurringUpdate {
 
 func TestRecurringBulkUpdate(t *testing.T) {
 	repo := &fakeRecurringRepo{}
-	svc := NewRecurringService(repo, &fakeCatRepo{belongs: true})
+	svc := NewRecurringService(repo, &fakeCatRepo{belongs: true}, newMethods(), newPeople())
 	u := baseUpdate()
-	u.PaymentMethod = ptr("")
 	if _, err := svc.Update(context.Background(), 3, u); err != nil {
 		t.Fatal(err)
-	}
-	if repo.updated.PaymentMethod != nil {
-		t.Error("blank payment method should be normalised to nil")
 	}
 	if repo.plan.Occurrences != 0 || repo.plan.AddDates != nil || repo.plan.DeleteAfter != nil {
 		t.Errorf("no resize expected: %+v", repo.plan)
@@ -203,7 +199,7 @@ func TestRecurringBulkUpdate(t *testing.T) {
 
 func TestRecurringUpdateIncreasesCount(t *testing.T) {
 	repo := &fakeRecurringRepo{current: currentSeries("MONTHLY", 3)}
-	svc := NewRecurringService(repo, &fakeCatRepo{belongs: true})
+	svc := NewRecurringService(repo, &fakeCatRepo{belongs: true}, newMethods(), newPeople())
 	u := baseUpdate()
 	n := 6
 	u.Occurrences = &n
@@ -225,7 +221,7 @@ func TestRecurringUpdateIncreasesCount(t *testing.T) {
 
 func TestRecurringUpdateDecreasesCount(t *testing.T) {
 	repo := &fakeRecurringRepo{current: currentSeries("WEEKLY", 10)}
-	svc := NewRecurringService(repo, &fakeCatRepo{belongs: true})
+	svc := NewRecurringService(repo, &fakeCatRepo{belongs: true}, newMethods(), newPeople())
 	u := baseUpdate()
 	n := 4
 	u.Occurrences = &n
@@ -240,7 +236,7 @@ func TestRecurringUpdateDecreasesCount(t *testing.T) {
 
 func TestRecurringUpdateByEndDate(t *testing.T) {
 	repo := &fakeRecurringRepo{current: currentSeries("MONTHLY", 3)}
-	svc := NewRecurringService(repo, &fakeCatRepo{belongs: true})
+	svc := NewRecurringService(repo, &fakeCatRepo{belongs: true}, newMethods(), newPeople())
 	u := baseUpdate()
 	end := d(2026, 7, 15) // 31 Jan .. 30 Jun = 6 entries
 	u.EndDate = &end
@@ -252,7 +248,7 @@ func TestRecurringUpdateByEndDate(t *testing.T) {
 	}
 	// shrinking by end date
 	repo = &fakeRecurringRepo{current: currentSeries("MONTHLY", 6)}
-	svc = NewRecurringService(repo, &fakeCatRepo{belongs: true})
+	svc = NewRecurringService(repo, &fakeCatRepo{belongs: true}, newMethods(), newPeople())
 	end = d(2026, 3, 31)
 	u.EndDate = &end
 	if _, err := svc.Update(context.Background(), 3, u); err != nil {
@@ -265,7 +261,7 @@ func TestRecurringUpdateByEndDate(t *testing.T) {
 
 func TestRecurringUpdateSameLengthIsNoResize(t *testing.T) {
 	repo := &fakeRecurringRepo{current: currentSeries("MONTHLY", 3)}
-	svc := NewRecurringService(repo, &fakeCatRepo{belongs: true})
+	svc := NewRecurringService(repo, &fakeCatRepo{belongs: true}, newMethods(), newPeople())
 	u := baseUpdate()
 	n := 3
 	u.Occurrences = &n
@@ -295,7 +291,7 @@ func TestRecurringUpdateResizeValidation(t *testing.T) {
 			repo := &fakeRecurringRepo{current: currentSeries("MONTHLY", 3)}
 			u := baseUpdate()
 			tc.mod(&u)
-			_, err := NewRecurringService(repo, &fakeCatRepo{belongs: true}).Update(context.Background(), 3, u)
+			_, err := NewRecurringService(repo, &fakeCatRepo{belongs: true}, newMethods(), newPeople()).Update(context.Background(), 3, u)
 			if _, ok := fields(t, err)[tc.wantField]; !ok {
 				t.Fatalf("expected %q, got %v", tc.wantField, err)
 			}
@@ -307,7 +303,7 @@ func TestRecurringUpdateResizeValidation(t *testing.T) {
 }
 
 func TestRecurringUpdateResizeOfMissingSeries(t *testing.T) {
-	svc := NewRecurringService(&fakeRecurringRepo{}, &fakeCatRepo{belongs: true})
+	svc := NewRecurringService(&fakeRecurringRepo{}, &fakeCatRepo{belongs: true}, newMethods(), newPeople())
 	u := baseUpdate()
 	u.Occurrences = ptr(5)
 	if _, err := svc.Update(context.Background(), 9, u); !errors.Is(err, domain.ErrNotFound) {

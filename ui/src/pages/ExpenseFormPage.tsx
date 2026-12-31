@@ -4,8 +4,8 @@ import { api, ApiError } from "../api";
 import { useToast } from "../components/Toast";
 import SubcategorySelect from "../components/SubcategorySelect";
 import SeriesLength from "../components/SeriesLength";
-import { formatDate, resolveLength, paymentLabel, todayISO, typeLabel, validateExpense, type LengthInput } from "../format";
-import type { Category, Frequency, Recurring } from "../types";
+import { formatDate, resolveLength, todayISO, typeLabel, validateExpense, type LengthInput } from "../format";
+import type { Category, Frequency, Participant, PaymentMethod, Recurring } from "../types";
 
 export default function ExpenseFormPage() {
   const { id } = useParams();
@@ -16,10 +16,12 @@ export default function ExpenseFormPage() {
   const back = "/" + ((location.state as { from?: string } | null)?.from ?? "");
 
   const [categories, setCategories] = useState<Category[]>([]);
-  const [methods, setMethods] = useState<string[]>([]);
+  const [methods, setMethods] = useState<PaymentMethod[]>([]);
+  const [people, setPeople] = useState<Participant[]>([]);
   const [date, setDate] = useState(todayISO());
   const [amount, setAmount] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState("");
+  const [paymentMethodId, setPaymentMethodId] = useState("");
+  const [paidById, setPaidById] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [subcategoryId, setSubcategoryId] = useState("");
   const [description, setDescription] = useState("");
@@ -35,14 +37,16 @@ export default function ExpenseFormPage() {
   const [series, setSeries] = useState<Recurring | null>(null);
 
   useEffect(() => {
-    Promise.all([api.categories(), api.paymentMethods(), id ? api.getExpense(id) : Promise.resolve(null)])
-      .then(([cats, pms, exp]) => {
+    Promise.all([api.categories(), api.paymentMethods(), api.participants(), id ? api.getExpense(id) : Promise.resolve(null)])
+      .then(([cats, pms, ppl, exp]) => {
         setCategories(cats);
         setMethods(pms);
+        setPeople(ppl);
         if (exp) {
           setDate(exp.date);
           setAmount(exp.amount.toFixed(2));
-          setPaymentMethod(exp.paymentMethod ?? "");
+          setPaymentMethodId(exp.paymentMethod ? String(exp.paymentMethod.id) : "");
+          setPaidById(exp.paidBy ? String(exp.paidBy.id) : "");
           setCategoryId(String(exp.category.id));
           setSubcategoryId(String(exp.subcategory.id));
           setDescription(exp.description);
@@ -63,7 +67,8 @@ export default function ExpenseFormPage() {
     if (Object.keys(v).length) return;
     setSaving(true);
     const payload = {
-      date, amount: amount.trim(), paymentMethod: paymentMethod || null,
+      date, amount: amount.trim(), paymentMethodId: paymentMethodId ? Number(paymentMethodId) : null,
+      paidById: paidById ? Number(paidById) : null,
       categoryId: Number(categoryId), subcategoryId: Number(subcategoryId), description: description.trim(),
     };
     try {
@@ -83,9 +88,18 @@ export default function ExpenseFormPage() {
   }
 
   const shared = () => ({
-    amount: amount.trim(), paymentMethod: paymentMethod || null,
+    amount: amount.trim(), paymentMethodId: paymentMethodId ? Number(paymentMethodId) : null,
+    paidById: paidById ? Number(paidById) : null,
     categoryId: Number(categoryId), subcategoryId: Number(subcategoryId), description: description.trim(),
   });
+
+  // inactive methods can't be picked for new entries, but one already on this entry stays selectable
+  const selectable = methods.filter((m) => m.isActive || String(m.id) === paymentMethodId);
+  function onMethodChange(value: string) {
+    setPaymentMethodId(value);
+    const owner = methods.find((m) => String(m.id) === value)?.belongsTo;
+    if (owner && !paidById) setPaidById(String(owner.id)); // a card's owner is the likely payer
+  }
 
   const seriesResolved = series && seriesLength ? resolveLength(series.startDate, seriesLength) : {};
   const seriesChange = series && seriesResolved.count !== undefined ? seriesResolved.count - series.occurrences : 0;
@@ -98,7 +112,7 @@ export default function ExpenseFormPage() {
     setErrors(v);
     if (Object.keys(v).length) return;
     const resizeNote = seriesChange > 0 ? ` ${seriesChange} new entries will be added.` : seriesChange < 0 ? ` ${-seriesChange} entries (the latest ones) will be removed.` : "";
-    if (!window.confirm(`Apply amount, category, subcategory, payment method and description to all ${series.expenses.length} entries in this series? Individual edits to these fields will be overwritten.${resizeNote}`)) return;
+    if (!window.confirm(`Apply amount, category, subcategory, payment method, paid by and description to all ${series.expenses.length} entries in this series? Individual edits to these fields will be overwritten.${resizeNote}`)) return;
     try {
       const resize = seriesChange === 0 ? {}
         : seriesLength.mode === "count" ? { occurrences: Number(seriesLength.occurrences) } : { endDate: seriesLength.endDate };
@@ -178,10 +192,18 @@ export default function ExpenseFormPage() {
           <SubcategorySelect category={categories.find((c) => String(c.id) === categoryId)}
             value={subcategoryId} onChange={setSubcategoryId} onCreated={reloadCategories} />
         </Field>
-        <Field label="Payment method" error={errors.paymentMethod}>
-          <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
+        <Field label="Payment method" error={errors.paymentMethodId}>
+          <select value={paymentMethodId} onChange={(e) => onMethodChange(e.target.value)}>
             <option value="">Not specified</option>
-            {methods.map((m) => <option key={m} value={m}>{paymentLabel(m)}</option>)}
+            {selectable.map((m) => (
+              <option key={m.id} value={m.id}>{m.name}{m.belongsTo ? ` — ${m.belongsTo.name}` : ""}{m.isActive ? "" : " (inactive)"}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Paid by" error={errors.paidById}>
+          <select value={paidById} onChange={(e) => setPaidById(e.target.value)}>
+            <option value="">Not specified</option>
+            {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </Field>
         <Field label="Description" error={errors.description}>

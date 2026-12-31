@@ -2,10 +2,40 @@ export type CategoryType = "INCOME" | "EXPENSE" | "INVESTMENT";
 
 export interface Ref { id: number; name: string; color?: string; type?: CategoryType }
 
+export type PaymentMethodType = "UPI" | "CASH" | "NET_BANKING" | "CREDIT_CARD" | "DEBIT_CARD" | "WALLET" | "OTHER";
+
+/** A payment method as embedded in an expense: its display name and type. */
+export interface PaymentMethodRef { id: number; name: string; type: PaymentMethodType }
+
+export interface Participant { id: number; name: string }
+
+export interface PaymentMethod {
+  id: number;
+  type: PaymentMethodType;
+  name: string; // display label, e.g. "HDFC Bank Credit Card ••1234"
+  bankName: string;
+  last4: string;
+  nickname: string;
+  belongsTo: { id: number; name: string } | null;
+  expiryDate: string | null; // YYYY-MM-DD
+  isActive: boolean;
+}
+
+export interface PaymentMethodPayload {
+  type: PaymentMethodType;
+  bankName: string;
+  last4: string;
+  nickname: string;
+  belongsToId: number | null;
+  expiryDate: string | null;
+  isActive: boolean;
+}
+
 export interface Expense {
   id: number;
   date: string; // YYYY-MM-DD
-  paymentMethod: string | null;
+  paymentMethod: PaymentMethodRef | null;
+  paidBy: Ref | null;
   amount: number; // rupees
   category: Ref;
   subcategory: Ref;
@@ -16,7 +46,8 @@ export interface Expense {
 export interface ExpensePayload {
   date: string;
   amount: string; // sent as a decimal string/number
-  paymentMethod: string | null;
+  paymentMethodId: number | null;
+  paidById: number | null;
   categoryId: number;
   subcategoryId: number;
   description: string;
@@ -39,6 +70,8 @@ export interface ListFilters {
   subcategoryId?: string;
   dateFrom?: string;
   dateTo?: string;
+  paymentMethodId?: string; // an id, or "none"
+  paidById?: string;
   page?: string;
 }
 
@@ -58,7 +91,8 @@ export interface Recurring {
   startDate: string;
   endDate: string;
   occurrences: number;
-  paymentMethod: string | null;
+  paymentMethod: PaymentMethodRef | null;
+  paidBy: Ref | null;
   amount: number;
   category: Ref;
   subcategory: Ref;

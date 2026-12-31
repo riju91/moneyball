@@ -1,4 +1,4 @@
-import type { Category, CategoryType, Summary, Expense, ExpensePage, ExpensePayload, ListFilters, Recurring, RecurringPayload, SeriesLength, Subcategory } from "./types";
+import type { Category, CategoryType, Summary, Expense, ExpensePage, ExpensePayload, ListFilters, Participant, PaymentMethod, PaymentMethodPayload, PaymentMethodType, Recurring, RecurringPayload, SeriesLength, Subcategory } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public fields: Record<string, string> = {}) {
@@ -55,5 +55,17 @@ export const api = {
   updateRecurring: (id: number | string, p: Omit<ExpensePayload, "date"> & SeriesLength) =>
     request<Recurring>(`/recurring-expenses/${id}`, { method: "PUT", body: JSON.stringify(p) }),
   deleteRecurring: (id: number | string) => request<void>(`/recurring-expenses/${id}`, { method: "DELETE" }),
-  paymentMethods: () => request<string[]>("/payment-methods"),
+  paymentMethods: (activeOnly = false) => request<PaymentMethod[]>(`/payment-methods${activeOnly ? "?active=true" : ""}`),
+  paymentMethodTypes: () => request<PaymentMethodType[]>("/payment-method-types"),
+  createPaymentMethod: (p: PaymentMethodPayload) =>
+    request<PaymentMethod>("/payment-methods", { method: "POST", body: JSON.stringify(p) }),
+  updatePaymentMethod: (id: number, p: PaymentMethodPayload) =>
+    request<PaymentMethod>(`/payment-methods/${id}`, { method: "PUT", body: JSON.stringify(p) }),
+  deletePaymentMethod: (id: number) => request<void>(`/payment-methods/${id}`, { method: "DELETE" }),
+  participants: () => request<Participant[]>("/participants"),
+  createParticipant: (name: string) =>
+    request<Participant>("/participants", { method: "POST", body: JSON.stringify({ name }) }),
+  updateParticipant: (id: number, name: string) =>
+    request<Participant>(`/participants/${id}`, { method: "PUT", body: JSON.stringify({ name }) }),
+  deleteParticipant: (id: number) => request<void>(`/participants/${id}`, { method: "DELETE" }),
 };

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { api } from "../api";
 import type { Category, Expense, Recurring } from "../types";
+import { methods, people } from "../testdata";
 
 let categories: Category[];
 const mkCats = (): Category[] => [
@@ -16,7 +17,8 @@ const renderAt = (path: string) => render(<MemoryRouter initialEntries={[path]}>
 beforeEach(() => {
   categories = mkCats();
   vi.spyOn(api, "categories").mockImplementation(async () => structuredClone(categories));
-  vi.spyOn(api, "paymentMethods").mockResolvedValue(["UPI", "CASH"]);
+  vi.spyOn(api, "paymentMethods").mockResolvedValue(methods);
+  vi.spyOn(api, "participants").mockResolvedValue(people);
   vi.spyOn(window, "confirm").mockReturnValue(true);
 });
 afterEach(() => vi.restoreAllMocks());
@@ -93,13 +95,13 @@ describe("recurring expense form", () => {
     await userEvent.selectOptions(screen.getAllByRole("combobox").find((s) => within(s).queryByText("Weekly"))!, "WEEKLY");
     await userEvent.click(screen.getByRole("button", { name: "Add recurring expenses" }));
     await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({
-      frequency: "WEEKLY", occurrences: 52, amount: "250", categoryId: 1, subcategoryId: 10, paymentMethod: null,
+      frequency: "WEEKLY", occurrences: 52, amount: "250", categoryId: 1, subcategoryId: 10, paymentMethodId: null, paidById: null,
     })));
   });
 
   it("is not offered when editing", async () => {
     vi.spyOn(api, "getExpense").mockResolvedValue({
-      id: 5, date: "2026-03-04", paymentMethod: null, amount: 10, category: { id: 1, name: "Food" },
+      id: 5, date: "2026-03-04", paymentMethod: null, paidBy: null, amount: 10, category: { id: 1, name: "Food" },
       subcategory: { id: 10, name: "Dining" }, description: "", recurringExpenseId: null,
     });
     renderAt("/expenses/5/edit");
@@ -110,11 +112,11 @@ describe("recurring expense form", () => {
 
 describe("series entries", () => {
   const entry: Expense = {
-    id: 5, date: "2026-03-04", paymentMethod: "UPI", amount: 10, category: { id: 1, name: "Food" },
+    id: 5, date: "2026-03-04", paymentMethod: { id: 1, name: "UPI", type: "UPI" }, paidBy: { id: 1, name: "Riju" }, amount: 10, category: { id: 1, name: "Food" },
     subcategory: { id: 10, name: "Dining" }, description: "Gym", recurringExpenseId: 9,
   };
   const series: Recurring = {
-    id: 9, frequency: "MONTHLY", startDate: "2026-03-04", endDate: "2026-05-04", occurrences: 3, paymentMethod: "UPI", amount: 10,
+    id: 9, frequency: "MONTHLY", startDate: "2026-03-04", endDate: "2026-05-04", occurrences: 3, paymentMethod: { id: 1, name: "UPI", type: "UPI" }, paidBy: { id: 1, name: "Riju" }, amount: 10,
     category: { id: 1, name: "Food" }, subcategory: { id: 10, name: "Dining" }, description: "Gym",
     expenses: [entry, { ...entry, id: 6 }, { ...entry, id: 7 }],
   };
@@ -128,7 +130,20 @@ describe("series entries", () => {
     renderAt("/expenses/5/edit");
     expect(await screen.findByText(/Part of a monthly recurring expense/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Apply form values to all entries" }));
-    await waitFor(() => expect(bulk).toHaveBeenCalledWith(9, expect.objectContaining({ amount: "10.00", categoryId: 1, subcategoryId: 10 })));
+    await waitFor(() => expect(bulk).toHaveBeenCalledWith(9, expect.objectContaining({
+      amount: "10.00", categoryId: 1, subcategoryId: 10, paymentMethodId: 1, paidById: 1,
+    })));
+  });
+
+  it("applies a changed payer and payment method to the whole series", async () => {
+    const bulk = vi.spyOn(api, "updateRecurring").mockResolvedValue(series);
+    renderAt("/expenses/5/edit");
+    await screen.findByText(/Part of a monthly recurring expense/);
+    await userEvent.selectOptions(screen.getByLabelText("Paid by"), "2");
+    await userEvent.selectOptions(screen.getByLabelText(/Payment method/), "2");
+    await userEvent.click(screen.getByRole("button", { name: "Apply form values to all entries" }));
+    await waitFor(() => expect(bulk).toHaveBeenCalledWith(9, expect.objectContaining({ paymentMethodId: 2, paidById: 2 })));
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("paid by"));
   });
 
   it("changes the series length (more entries) together with the bulk edit", async () => {

@@ -2,6 +2,8 @@ import { Link, NavLink, Route, Routes } from "react-router-dom";
 import ExpenseList from "./pages/ExpenseList";
 import ExpenseFormPage from "./pages/ExpenseFormPage";
 import CategoriesPage from "./pages/CategoriesPage";
+import ParticipantsPage from "./pages/ParticipantsPage";
+import PaymentMethodsPage from "./pages/PaymentMethodsPage";
 import { ToastProvider } from "./components/Toast";
 
 export default function App() {
@@ -13,6 +15,8 @@ export default function App() {
           <nav>
             <NavLink to="/" end>Expenses</NavLink>
             <NavLink to="/categories">Categories</NavLink>
+            <NavLink to="/payment-methods">Payment methods</NavLink>
+            <NavLink to="/participants">Participants</NavLink>
             <NavLink to="/expenses/new" className="nav-cta">+ Add expense</NavLink>
           </nav>
         </div>
@@ -23,6 +27,8 @@ export default function App() {
           <Route path="/expenses/new" element={<ExpenseFormPage />} />
           <Route path="/expenses/:id/edit" element={<ExpenseFormPage />} />
           <Route path="/categories" element={<CategoriesPage />} />
+          <Route path="/payment-methods" element={<PaymentMethodsPage />} />
+          <Route path="/participants" element={<ParticipantsPage />} />
           <Route path="*" element={<p className="empty">Page not found. <Link to="/">Back to expenses</Link></p>} />
         </Routes>
       </main>

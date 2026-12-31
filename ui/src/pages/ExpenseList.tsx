@@ -4,9 +4,9 @@ import { api } from "../api";
 import { CategoryChip, PaymentBadge } from "../components/Chips";
 import TotalsPanel from "../components/TotalsPanel";
 import { formatDate, signedAmount, todayISO, typeLabel } from "../format";
-import type { Category, ExpensePage, Summary } from "../types";
+import type { Category, ExpensePage, Participant, PaymentMethod, Summary } from "../types";
 
-const KEYS = ["categoryId", "subcategoryId", "dateFrom", "dateTo", "page"] as const;
+const KEYS = ["categoryId", "subcategoryId", "dateFrom", "dateTo", "paymentMethodId", "paidById", "page"] as const;
 
 export default function ExpenseList() {
   const [params, setParams] = useSearchParams();
@@ -15,13 +15,20 @@ export default function ExpenseList() {
   const [data, setData] = useState<ExpensePage | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
+  const [methods, setMethods] = useState<PaymentMethod[]>([]);
+  const [people, setPeople] = useState<Participant[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
   const f = Object.fromEntries(KEYS.map((k) => [k, params.get(k) ?? ""])) as Record<(typeof KEYS)[number], string>;
   const query = params.toString();
 
-  useEffect(() => { api.categories().then(setCategories).catch((e) => setError(e.message)); }, []);
+  useEffect(() => {
+    api.categories().then(setCategories).catch((e) => setError(e.message));
+    // filter options only: failing to load them must not break the list
+    api.paymentMethods().then(setMethods).catch(() => {});
+    api.participants().then(setPeople).catch(() => {});
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -42,7 +49,7 @@ export default function ExpenseList() {
   };
 
   const subs = categories.find((c) => String(c.id) === f.categoryId)?.subcategories ?? [];
-  const hasFilters = Boolean(f.categoryId || f.subcategoryId || f.dateFrom || f.dateTo);
+  const hasFilters = Boolean(f.categoryId || f.subcategoryId || f.dateFrom || f.dateTo || f.paymentMethodId || f.paidById);
   const page = data?.page ?? 1;
   const edit = (id: number) => navigate(`/expenses/${id}/edit`, { state: { from: location.search } });
 
@@ -75,6 +82,19 @@ export default function ExpenseList() {
         <label>To
           <input type="date" value={f.dateTo} min={f.dateFrom || undefined} onChange={(e) => update({ dateTo: e.target.value })} />
         </label>
+        <label>Payment method
+          <select value={f.paymentMethodId} onChange={(e) => update({ paymentMethodId: e.target.value })}>
+            <option value="">All methods</option>
+            <option value="none">Not specified</option>
+            {methods.map((m) => <option key={m.id} value={m.id}>{m.name}{m.isActive ? "" : " (inactive)"}</option>)}
+          </select>
+        </label>
+        <label>Paid by
+          <select value={f.paidById} onChange={(e) => update({ paidById: e.target.value })}>
+            <option value="">Anyone</option>
+            {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>
         <button className="btn ghost" disabled={!hasFilters} onClick={() => setParams(new URLSearchParams())}>Clear</button>
       </section>
 
@@ -83,7 +103,7 @@ export default function ExpenseList() {
       <section className="card table-card">
         <table>
           <thead>
-            <tr><th>Date</th><th>Category</th><th>Subcategory</th><th>Payment</th><th>Description</th><th className="num">Amount</th></tr>
+            <tr><th>Date</th><th>Category</th><th>Subcategory</th><th>Payment</th><th>Paid by</th><th>Description</th><th className="num">Amount</th></tr>
           </thead>
           <tbody>
             {data?.items.map((e) => (
@@ -93,6 +113,7 @@ export default function ExpenseList() {
                 <td><CategoryChip name={e.category.name} color={e.category.color} />{e.category.type && e.category.type !== "EXPENSE" && <span className={`type-tag t-${e.category.type.toLowerCase()}`}>{typeLabel(e.category.type)}</span>}</td>
                 <td>{e.subcategory.name}</td>
                 <td><PaymentBadge method={e.paymentMethod} /></td>
+                <td>{e.paidBy ? e.paidBy.name : <span className="muted" title="Not specified">—</span>}</td>
                 <td className="desc">{e.description || <span className="muted">—</span>}</td>
                 <td className={`num amount t-${(e.category.type ?? "EXPENSE").toLowerCase()}`}>{signedAmount(e.amount, e.category.type)}</td>
               </tr>

@@ -58,10 +58,14 @@ func run() error {
 	}
 
 	catRepo := repository.NewCategoryRepo(pool)
+	pmRepo := repository.NewPaymentMethodRepo(pool)
+	peopleRepo := repository.NewParticipantRepo(pool)
 	router := handler.NewRouter(handler.Deps{
-		Expenses:       service.NewExpenseService(repository.NewExpenseRepo(pool), catRepo),
+		Expenses:       service.NewExpenseService(repository.NewExpenseRepo(pool), catRepo, pmRepo, peopleRepo),
 		Categories:     service.NewCategoryService(catRepo),
-		Recurring:      service.NewRecurringService(repository.NewRecurringRepo(pool), catRepo),
+		Recurring:      service.NewRecurringService(repository.NewRecurringRepo(pool), catRepo, pmRepo, peopleRepo),
+		Participants:   service.NewParticipantService(peopleRepo),
+		PaymentMethods: service.NewPaymentMethodService(pmRepo, peopleRepo),
 		Pinger:         pool,
 		Logger:         logger,
 		AllowedOrigins: cfg.Server.AllowedOrigins,

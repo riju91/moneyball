@@ -1,4 +1,4 @@
-import { paymentLabel } from "../format";
+import type { PaymentMethodRef } from "../types";
 
 export function CategoryChip({ name, color }: { name: string; color?: string }) {
   const c = color ?? "#6366f1";
@@ -10,8 +10,8 @@ const PM_COLORS: Record<string, string> = {
   NET_BANKING: "#2563eb", WALLET: "#ea580c", OTHER: "#64748b",
 };
 
-export function PaymentBadge({ method }: { method: string | null }) {
+export function PaymentBadge({ method }: { method: PaymentMethodRef | null }) {
   if (!method) return <span className="muted" title="Payment method not specified">—</span>;
-  const c = PM_COLORS[method] ?? "#64748b";
-  return <span className="badge" style={{ background: c, }}>{paymentLabel(method)}</span>;
+  const c = PM_COLORS[method.type] ?? "#64748b";
+  return <span className="badge" style={{ background: c }}>{method.name}</span>;
 }

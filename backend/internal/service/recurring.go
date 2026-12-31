@@ -9,12 +9,13 @@ import (
 )
 
 type recurringService struct {
-	repo       domain.RecurringRepository
-	categories domain.CategoryRepository
+	repo domain.RecurringRepository
+	refRepos
 }
 
-func NewRecurringService(r domain.RecurringRepository, c domain.CategoryRepository) domain.RecurringService {
-	return &recurringService{repo: r, categories: c}
+func NewRecurringService(r domain.RecurringRepository, c domain.CategoryRepository,
+	m domain.PaymentMethodRepository, p domain.ParticipantRepository) domain.RecurringService {
+	return &recurringService{repo: r, refRepos: refRepos{categories: c, methods: m, people: p}}
 }
 
 // resolveCount turns "occurrences or end date" into an entry count, recording any
@@ -69,7 +70,7 @@ func merge(ve *domain.ValidationError, err error) error {
 
 func (s *recurringService) Create(ctx context.Context, in domain.RecurringInput) (*domain.RecurringExpense, error) {
 	ve := domain.NewValidationError()
-	if err := merge(ve, validateExpenseInput(ctx, s.categories, &in.ExpenseInput, true)); err != nil {
+	if err := merge(ve, validateExpenseInput(ctx, s.refRepos, &in.ExpenseInput, true, nil)); err != nil {
 		return nil, err
 	}
 	if in.Frequency != domain.FrequencyWeekly && in.Frequency != domain.FrequencyMonthly {
@@ -93,19 +94,25 @@ func (s *recurringService) Get(ctx context.Context, id int64) (*domain.Recurring
 
 func (s *recurringService) Update(ctx context.Context, id int64, u domain.RecurringUpdate) (*domain.RecurringExpense, error) {
 	ve := domain.NewValidationError()
-	in := domain.ExpenseInput{PaymentMethod: u.PaymentMethod, AmountPaise: u.AmountPaise,
+	in := domain.ExpenseInput{PaymentMethodID: u.PaymentMethodID, PaidByID: u.PaidByID, AmountPaise: u.AmountPaise,
 		CategoryID: u.CategoryID, SubcategoryID: u.SubcategoryID, Description: u.Description}
-	if err := merge(ve, validateExpenseInput(ctx, s.categories, &in, false)); err != nil {
+	var cur *domain.RecurringExpense
+	if u.PaymentMethodID != nil || u.Occurrences != nil || u.EndDate != nil {
+		var err error
+		if cur, err = s.repo.Get(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	var keep *int64 // a series may keep its (now inactive) payment method
+	if cur != nil && cur.PaymentMethod != nil {
+		keep = &cur.PaymentMethod.ID
+	}
+	if err := merge(ve, validateExpenseInput(ctx, s.refRepos, &in, false, keep)); err != nil {
 		return nil, err
 	}
-	u.PaymentMethod = in.PaymentMethod // normalised (blank -> nil)
 
 	var plan domain.ResizePlan
 	if u.Occurrences != nil || u.EndDate != nil {
-		cur, err := s.repo.Get(ctx, id)
-		if err != nil {
-			return nil, err
-		}
 		if n := resolveCount(ve, cur.StartDate, cur.Frequency, u.Occurrences, u.EndDate); n != 0 && n != cur.Occurrences {
 			dates := domain.OccurrenceDates(cur.StartDate, cur.Frequency, n)
 			plan.Occurrences = n

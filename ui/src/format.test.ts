@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDate, formatRupees, maxEndDate, occurrenceDates, occurrencesUntil, paymentLabel, resolveLength, validateExpense } from "./format";
+import { formatDate, formatRupees, maxEndDate, occurrenceDates, occurrencesUntil, isCardType, isExpired, paymentLabel, resolveLength, validateExpense, validatePaymentMethod } from "./format";
 
 describe("formatting", () => {
   it("uses Indian digit grouping", () => {
@@ -73,5 +73,32 @@ describe("recurring", () => {
   it("previews monthly dates, clamping month ends without drift", () => {
     expect(occurrenceDates("2027-01-31", "MONTHLY", 4)).toEqual(["2027-01-31", "2027-02-28", "2027-03-31", "2027-04-30"]);
     expect(occurrenceDates("2027-11-30", "MONTHLY", 4)[3]).toBe("2028-02-29");
+  });
+});
+
+describe("payment method helpers", () => {
+  it("knows which types are cards", () => {
+    expect(isCardType("CREDIT_CARD")).toBe(true);
+    expect(isCardType("DEBIT_CARD")).toBe(true);
+    expect(["UPI", "CASH", "NET_BANKING", "WALLET", "OTHER"].some(isCardType)).toBe(false);
+  });
+
+  it("requires bank and four digits for cards only", () => {
+    expect(validatePaymentMethod({ type: "UPI", bankName: "", last4: "" })).toEqual({});
+    expect(validatePaymentMethod({ type: "NET_BANKING", bankName: "", last4: "" })).toEqual({});
+    expect(validatePaymentMethod({ type: "CREDIT_CARD", bankName: "", last4: "" })).toEqual({
+      bankName: "Bank name is required for cards", last4: "Enter the last 4 digits of the card",
+    });
+    expect(validatePaymentMethod({ type: "DEBIT_CARD", bankName: "SBI", last4: "12a4" }).last4).toBeDefined();
+    expect(validatePaymentMethod({ type: "DEBIT_CARD", bankName: "SBI", last4: "123" }).last4).toBeDefined();
+    expect(validatePaymentMethod({ type: "DEBIT_CARD", bankName: " SBI ", last4: "1234" })).toEqual({});
+    expect(validatePaymentMethod({ type: "", bankName: "", last4: "" }).type).toBeDefined();
+  });
+
+  it("detects expired cards against a given day", () => {
+    expect(isExpired("2020-01-31", "2026-01-01")).toBe(true);
+    expect(isExpired("2026-01-01", "2026-01-01")).toBe(false); // valid through its expiry date
+    expect(isExpired("2028-08-31", "2026-01-01")).toBe(false);
+    expect(isExpired(null)).toBe(false);
   });
 });

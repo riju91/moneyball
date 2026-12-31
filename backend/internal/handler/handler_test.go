@@ -25,7 +25,7 @@ func (f *fakeExpenses) Create(_ context.Context, in domain.ExpenseInput) (*domai
 	if f.err != nil {
 		return nil, f.err
 	}
-	return &domain.Expense{ID: 7, Date: in.Date, AmountPaise: in.AmountPaise, PaymentMethod: in.PaymentMethod,
+	return &domain.Expense{ID: 7, Date: in.Date, AmountPaise: in.AmountPaise,
 		Category: domain.Ref{ID: 1, Name: "Food"}, Subcategory: domain.Ref{ID: 2, Name: "Dining"}}, nil
 }
 func (f *fakeExpenses) Get(_ context.Context, id int64) (*domain.Expense, error) {
@@ -83,10 +83,11 @@ func TestCreateExpense(t *testing.T) {
 	if rec.Code != 201 {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
-	if f.in.AmountPaise != 45050 || f.in.PaymentMethod != nil {
+	if f.in.AmountPaise != 45050 || f.in.PaymentMethodID != nil || f.in.PaidByID != nil {
 		t.Errorf("bad input: %+v", f.in)
 	}
-	if !strings.Contains(rec.Body.String(), `"amount":450.50`) || !strings.Contains(rec.Body.String(), `"paymentMethod":null`) {
+	if !strings.Contains(rec.Body.String(), `"amount":450.50`) || !strings.Contains(rec.Body.String(), `"paymentMethod":null`) ||
+		!strings.Contains(rec.Body.String(), `"paidBy":null`) {
 		t.Errorf("unexpected body: %s", rec.Body)
 	}
 }
@@ -145,13 +146,13 @@ func TestDelete(t *testing.T) {
 func TestListParsesFiltersAndPaginates(t *testing.T) {
 	f := &fakeExpenses{}
 	rec := do(t, newRouter(f), "GET",
-		"/api/v1/expenses?categoryId=2&subcategoryId=5&dateFrom=2026-01-01&dateTo=2026-01-31&page=2&pageSize=10&paymentMethod=NONE&sort=amount_asc", "")
+		"/api/v1/expenses?categoryId=2&subcategoryId=5&dateFrom=2026-01-01&dateTo=2026-01-31&page=2&pageSize=10&paymentMethodId=none&paidById=2&sort=amount_asc", "")
 	if rec.Code != 200 {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
 	if *f.filter.CategoryID != 2 || *f.filter.SubcategoryID != 5 || f.filter.Page != 2 || f.filter.PageSize != 10 ||
 		f.filter.DateFrom.Format(dateLayout) != "2026-01-01" || f.filter.DateTo.Format(dateLayout) != "2026-01-31" ||
-		*f.filter.PaymentMethod != "NONE" || f.filter.Sort != "amount_asc" {
+		!f.filter.NoPaymentMethod || *f.filter.PaidByID != 2 || f.filter.Sort != "amount_asc" {
 		t.Errorf("filter not parsed: %+v", f.filter)
 	}
 	var resp expenseListResponse
@@ -214,12 +215,39 @@ func TestCORS(t *testing.T) {
 	}
 }
 
-func TestCategoriesPaymentMethods(t *testing.T) {
+func TestCategoriesAndPaymentMethodTypes(t *testing.T) {
 	r := newRouter(&fakeExpenses{})
 	if rec := do(t, r, "GET", "/api/v1/categories", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), "Food") {
 		t.Errorf("categories: %d %s", rec.Code, rec.Body)
 	}
-	if rec := do(t, r, "GET", "/api/v1/payment-methods", ""); !strings.Contains(rec.Body.String(), "UPI") {
-		t.Errorf("payment methods: %s", rec.Body)
+	if rec := do(t, r, "GET", "/api/v1/payment-method-types", ""); !strings.Contains(rec.Body.String(), "CREDIT_CARD") {
+		t.Errorf("payment method types: %s", rec.Body)
+	}
+}
+
+func TestListFilterByPaymentMethodAndPayer(t *testing.T) {
+	f := &fakeExpenses{}
+	if rec := do(t, newRouter(f), "GET", "/api/v1/expenses?paymentMethodId=3&paidById=1", ""); rec.Code != 200 {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if *f.filter.PaymentMethodID != 3 || f.filter.NoPaymentMethod || *f.filter.PaidByID != 1 {
+		t.Errorf("filter not parsed: %+v", f.filter)
+	}
+	for _, q := range []string{"paymentMethodId=abc", "paymentMethodId=0", "paidById=-4"} {
+		if rec := do(t, newRouter(&fakeExpenses{}), "GET", "/api/v1/expenses?"+q, ""); rec.Code != 400 {
+			t.Errorf("%s: want 400, got %d", q, rec.Code)
+		}
+	}
+}
+
+func TestCreateExpenseWithPaymentMethodAndPayer(t *testing.T) {
+	f := &fakeExpenses{}
+	rec := do(t, newRouter(f), "POST", "/api/v1/expenses",
+		`{"date":"2026-03-04","amount":10,"categoryId":1,"subcategoryId":2,"paymentMethodId":3,"paidById":2}`)
+	if rec.Code != 201 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if *f.in.PaymentMethodID != 3 || *f.in.PaidByID != 2 {
+		t.Errorf("ids not passed through: %+v", f.in)
 	}
 }

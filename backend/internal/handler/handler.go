@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -19,6 +20,8 @@ type Deps struct {
 	Expenses       domain.ExpenseService
 	Categories     domain.CategoryService
 	Recurring      domain.RecurringService
+	Participants   domain.ParticipantService
+	PaymentMethods domain.PaymentMethodService
 	Pinger         domain.Pinger
 	Logger         *slog.Logger
 	AllowedOrigins []string
@@ -54,9 +57,19 @@ func NewRouter(d Deps) http.Handler {
 			r.Delete("/{id}", h.deleteRecurring)
 		})
 		r.Get("/summary", h.summary)
-		r.Get("/payment-methods", func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, 200, domain.PaymentMethods)
+		r.Get("/payment-method-types", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, 200, domain.PaymentMethodTypes)
 		})
+		r.Get("/payment-methods", h.listPaymentMethods)
+		r.Post("/payment-methods", h.createPaymentMethod)
+		r.Get("/payment-methods/{id}", h.getPaymentMethod)
+		r.Put("/payment-methods/{id}", h.updatePaymentMethod)
+		r.Delete("/payment-methods/{id}", h.deletePaymentMethod)
+		r.Get("/participants", h.listParticipants)
+		r.Post("/participants", h.createParticipant)
+		r.Get("/participants/{id}", h.getParticipant)
+		r.Put("/participants/{id}", h.updateParticipant)
+		r.Delete("/participants/{id}", h.deleteParticipant)
 		r.Get("/categories", h.listCategories)
 		r.Post("/categories", h.createCategory)
 		r.Get("/categories/{id}", h.getCategory)
@@ -202,9 +215,12 @@ func parseFilter(r *http.Request) (domain.ExpenseFilter, *domain.ValidationError
 	f.SubcategoryID = idParam("subcategoryId")
 	f.DateFrom = dateParam("dateFrom")
 	f.DateTo = dateParam("dateTo")
-	if v := q.Get("paymentMethod"); v != "" {
-		f.PaymentMethod = &v
+	if v := q.Get("paymentMethodId"); strings.EqualFold(v, "none") {
+		f.NoPaymentMethod = true
+	} else {
+		f.PaymentMethodID = idParam("paymentMethodId")
 	}
+	f.PaidByID = idParam("paidById")
 	return f, ve
 }
 

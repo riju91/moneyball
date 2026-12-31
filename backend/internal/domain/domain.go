@@ -25,21 +25,6 @@ func NewValidationError() *ValidationError { return &ValidationError{Fields: map
 func (e *ValidationError) Add(field, msg string) { e.Fields[field] = msg }
 func (e *ValidationError) HasErrors() bool       { return len(e.Fields) > 0 }
 
-// Payment methods. Payment method on an expense is optional (nil).
-var PaymentMethods = []string{"UPI", "CREDIT_CARD", "DEBIT_CARD", "CASH", "NET_BANKING", "WALLET", "OTHER"}
-
-func IsValidPaymentMethod(m string) bool {
-	for _, p := range PaymentMethods {
-		if p == m {
-			return true
-		}
-	}
-	return false
-}
-
-// PaymentMethodNone is the filter value matching expenses with no payment method.
-const PaymentMethodNone = "NONE"
-
 // Category types. Every category has exactly one; the default is expense.
 const (
 	TypeIncome     = "INCOME"
@@ -76,14 +61,15 @@ type Ref struct {
 	ID    int64  `json:"id"`
 	Name  string `json:"name"`
 	Color string `json:"color,omitempty"`
-	Type  string `json:"type,omitempty"` // category type (INCOME/EXPENSE/INVESTMENT)
+	Type  string `json:"type,omitempty"` // category type (INCOME/EXPENSE/INVESTMENT) or payment method type
 }
 
 // Expense amounts are held in paise.
 type Expense struct {
 	ID            int64
 	Date          time.Time // date only (UTC midnight)
-	PaymentMethod *string
+	PaymentMethod *Ref      // optional
+	PaidBy        *Ref      // optional: the participant who paid
 	AmountPaise   int64
 	Category      Ref
 	Subcategory   Ref
@@ -96,12 +82,13 @@ type Expense struct {
 
 // ExpenseInput is the validated payload for create/update.
 type ExpenseInput struct {
-	Date          time.Time
-	PaymentMethod *string
-	AmountPaise   int64
-	CategoryID    int64
-	SubcategoryID int64
-	Description   string
+	Date            time.Time
+	PaymentMethodID *int64
+	PaidByID        *int64
+	AmountPaise     int64
+	CategoryID      int64
+	SubcategoryID   int64
+	Description     string
 }
 
 const (
@@ -112,14 +99,16 @@ const (
 )
 
 type ExpenseFilter struct {
-	CategoryID    *int64
-	SubcategoryID *int64
-	DateFrom      *time.Time
-	DateTo        *time.Time
-	PaymentMethod *string // a method, or PaymentMethodNone
-	Sort          string
-	Page          int
-	PageSize      int
+	CategoryID      *int64
+	SubcategoryID   *int64
+	DateFrom        *time.Time
+	DateTo          *time.Time
+	PaymentMethodID *int64
+	NoPaymentMethod bool // only entries without a payment method
+	PaidByID        *int64
+	Sort            string
+	Page            int
+	PageSize        int
 }
 
 type ExpensePage struct {
@@ -154,7 +143,8 @@ type RecurringExpense struct {
 	Frequency     string
 	StartDate     time.Time
 	Occurrences   int
-	PaymentMethod *string
+	PaymentMethod *Ref
+	PaidBy        *Ref
 	AmountPaise   int64
 	Category      Ref
 	Subcategory   Ref
@@ -176,13 +166,14 @@ type RecurringInput struct {
 // RecurringUpdate holds the fields editable in bulk (applied to every entry).
 // Optionally one of Occurrences/EndDate resizes the series.
 type RecurringUpdate struct {
-	PaymentMethod *string
-	AmountPaise   int64
-	CategoryID    int64
-	SubcategoryID int64
-	Description   string
-	Occurrences   *int
-	EndDate       *time.Time
+	PaymentMethodID *int64
+	PaidByID        *int64
+	AmountPaise     int64
+	CategoryID      int64
+	SubcategoryID   int64
+	Description     string
+	Occurrences     *int
+	EndDate         *time.Time
 }
 
 // ResizePlan describes how a series changes length. The zero value means "unchanged".

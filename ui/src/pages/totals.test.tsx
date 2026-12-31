@@ -13,15 +13,17 @@ const summary: Summary = {
 };
 const page: ExpensePage = {
   items: [
-    { id: 1, date: "2026-12-01", paymentMethod: null, amount: 50000, category: { id: 3, name: "Salary", color: "#16a34a", type: "INCOME" }, subcategory: { id: 30, name: "Monthly Salary" }, description: "", recurringExpenseId: null },
-    { id: 2, date: "2026-12-02", paymentMethod: null, amount: 5000, category: { id: 4, name: "Stocks", color: "#2563eb", type: "INVESTMENT" }, subcategory: { id: 40, name: "Equity" }, description: "", recurringExpenseId: null },
-    { id: 3, date: "2026-12-03", paymentMethod: null, amount: 120, category: { id: 1, name: "Food", color: "#f97316", type: "EXPENSE" }, subcategory: { id: 10, name: "Dining" }, description: "", recurringExpenseId: null },
+    { id: 1, date: "2026-12-01", paymentMethod: null, paidBy: null, amount: 50000, category: { id: 3, name: "Salary", color: "#16a34a", type: "INCOME" }, subcategory: { id: 30, name: "Monthly Salary" }, description: "", recurringExpenseId: null },
+    { id: 2, date: "2026-12-02", paymentMethod: null, paidBy: null, amount: 5000, category: { id: 4, name: "Stocks", color: "#2563eb", type: "INVESTMENT" }, subcategory: { id: 40, name: "Equity" }, description: "", recurringExpenseId: null },
+    { id: 3, date: "2026-12-03", paymentMethod: null, paidBy: null, amount: 120, category: { id: 1, name: "Food", color: "#f97316", type: "EXPENSE" }, subcategory: { id: 10, name: "Dining" }, description: "", recurringExpenseId: null },
   ],
   page: 1, pageSize: 20, totalItems: 3, totalPages: 1, totalAmount: 55120,
 };
 
 beforeEach(() => {
   vi.spyOn(api, "categories").mockResolvedValue([]);
+  vi.spyOn(api, "paymentMethods").mockResolvedValue([]);
+  vi.spyOn(api, "participants").mockResolvedValue([]);
   vi.spyOn(api, "listExpenses").mockResolvedValue(page);
   vi.spyOn(api, "summary").mockResolvedValue(summary);
 });

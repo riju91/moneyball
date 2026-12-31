@@ -18,30 +18,61 @@ func NewExpenseRepo(pool *pgxpool.Pool) *ExpenseRepo { return &ExpenseRepo{pool:
 var _ domain.ExpenseRepository = (*ExpenseRepo)(nil)
 
 const selectExpense = `
-SELECT e.id, e.expense_date, e.payment_method, e.amount_paise,
+SELECT e.id, e.expense_date, e.amount_paise,
        c.id, c.name, c.color, c.type, s.id, s.name,
-       e.description, e.created_at, e.updated_at, e.recurring_expense_id
+       e.description, e.created_at, e.updated_at, e.recurring_expense_id,
+       pm.id, pm.type, pm.nickname, pm.bank_name, pm.last4, pb.id, pb.name
 FROM expenses e
 JOIN categories c    ON c.id = e.category_id
-JOIN subcategories s ON s.id = e.subcategory_id`
+JOIN subcategories s ON s.id = e.subcategory_id
+LEFT JOIN payment_methods pm ON pm.id = e.payment_method_id
+LEFT JOIN participants pb    ON pb.id = e.paid_by_id`
+
+// pmRefCols holds the nullable columns of a joined payment method and payer.
+type pmRefCols struct {
+	pmID                         *int64
+	pmType, pmNick, pmBank, pmL4 *string
+	payerID                      *int64
+	payerName                    *string
+}
+
+func (c pmRefCols) refs() (pm, payer *domain.Ref) {
+	if c.pmID != nil {
+		deref := func(s *string) string {
+			if s == nil {
+				return ""
+			}
+			return *s
+		}
+		pm = &domain.Ref{ID: *c.pmID, Type: deref(c.pmType),
+			Name: domain.PaymentMethodLabel(deref(c.pmType), deref(c.pmNick), deref(c.pmBank), deref(c.pmL4))}
+	}
+	if c.payerID != nil {
+		payer = &domain.Ref{ID: *c.payerID, Name: *c.payerName}
+	}
+	return pm, payer
+}
 
 func scanExpense(row pgx.Row) (*domain.Expense, error) {
 	var e domain.Expense
-	err := row.Scan(&e.ID, &e.Date, &e.PaymentMethod, &e.AmountPaise,
+	var c pmRefCols
+	err := row.Scan(&e.ID, &e.Date, &e.AmountPaise,
 		&e.Category.ID, &e.Category.Name, &e.Category.Color, &e.Category.Type, &e.Subcategory.ID, &e.Subcategory.Name,
-		&e.Description, &e.CreatedAt, &e.UpdatedAt, &e.RecurringExpenseID)
+		&e.Description, &e.CreatedAt, &e.UpdatedAt, &e.RecurringExpenseID,
+		&c.pmID, &c.pmType, &c.pmNick, &c.pmBank, &c.pmL4, &c.payerID, &c.payerName)
 	if err != nil {
 		return nil, err
 	}
+	e.PaymentMethod, e.PaidBy = c.refs()
 	return &e, nil
 }
 
 func (r *ExpenseRepo) Create(ctx context.Context, in domain.ExpenseInput) (*domain.Expense, error) {
 	var id int64
 	err := r.pool.QueryRow(ctx, `
-INSERT INTO expenses (expense_date, payment_method, amount_paise, category_id, subcategory_id, description)
-VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-		in.Date, in.PaymentMethod, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description).Scan(&id)
+INSERT INTO expenses (expense_date, payment_method_id, paid_by_id, amount_paise, category_id, subcategory_id, description)
+VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+		in.Date, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description).Scan(&id)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -55,10 +86,10 @@ func (r *ExpenseRepo) Get(ctx context.Context, id int64) (*domain.Expense, error
 
 func (r *ExpenseRepo) Update(ctx context.Context, id int64, in domain.ExpenseInput) (*domain.Expense, error) {
 	tag, err := r.pool.Exec(ctx, `
-UPDATE expenses SET expense_date=$2, payment_method=$3, amount_paise=$4,
-       category_id=$5, subcategory_id=$6, description=$7, updated_at=now()
+UPDATE expenses SET expense_date=$2, payment_method_id=$3, paid_by_id=$4, amount_paise=$5,
+       category_id=$6, subcategory_id=$7, description=$8, updated_at=now()
 WHERE id=$1`,
-		id, in.Date, in.PaymentMethod, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description)
+		id, in.Date, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -99,12 +130,13 @@ func buildWhere(f domain.ExpenseFilter) (string, []any) {
 	if f.DateTo != nil {
 		add("e.expense_date <= $%d", *f.DateTo)
 	}
-	if f.PaymentMethod != nil {
-		if *f.PaymentMethod == domain.PaymentMethodNone {
-			conds = append(conds, "e.payment_method IS NULL")
-		} else {
-			add("e.payment_method = $%d", *f.PaymentMethod)
-		}
+	if f.NoPaymentMethod {
+		conds = append(conds, "e.payment_method_id IS NULL")
+	} else if f.PaymentMethodID != nil {
+		add("e.payment_method_id = $%d", *f.PaymentMethodID)
+	}
+	if f.PaidByID != nil {
+		add("e.paid_by_id = $%d", *f.PaidByID)
 	}
 	if len(conds) == 0 {
 		return "", args

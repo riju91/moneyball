@@ -193,3 +193,28 @@ New `/categories` page (nav link "Categories") with full CRUD for categories (na
   - `filtered`: the supplied list filters (category, subcategory, dateFrom/dateTo, paymentMethod), all-time when none.
   `ytd` and `month` ignore the list filters. `today` defaults to the server's UTC date; the UI sends the browser's local date.
 - **UI:** the list page's totals area becomes three panels (Year to date · This month · Current filters), each showing income, expenses, **savings** and "of which invested". The category form/page gets a type selector; list amounts are coloured by type (income green with +, investment blue).
+
+## 16. Participants and payment methods (v1.4)
+Supersedes the text `payment_method` column described in §4/§5.
+
+**Tables** (migration `005`)
+- `participants` (`id`, `name` – required, unique case-insensitively, ≤100 chars, timestamps). Seeded: **Riju**, **Maddy**.
+- `payment_methods` (`id`, `type` UPI | CASH | NET_BANKING | CREDIT_CARD | DEBIT_CARD | WALLET | OTHER, `bank_name`, `last4`, `nickname`, `belongs_to` → `participants` (nullable = shared), `expiry_date` (nullable), `is_active` default true, timestamps).
+  - Cards (`CREDIT_CARD`, `DEBIT_CARD`) **require** `bank_name` and a 4-digit `last4`; `last4` is rejected on other types. Nickname, owner and expiry are always optional.
+  - Display name = nickname, else `"<bank> <type>"`, followed by `••<last4>` when set (e.g. `HDFC Bank Credit Card ••1234`).
+  - Seeded: UPI, Cash, Net Banking (shared), one credit card (HDFC Bank ••1234, Riju, exp. 2028-08-31, nickname "Riju's credit card") and one debit card (SBI ••5678, Maddy, exp. 2027-11-30, nickname "Maddy's debit card"). The card details are placeholders to be edited.
+- `expenses` and `recurring_expenses`: the old text `payment_method` column is **replaced** by `payment_method_id` → `payment_methods` (nullable, `ON DELETE RESTRICT`), and a new `paid_by_id` → `participants` (nullable, `ON DELETE RESTRICT`) records **who paid**. Both stay optional, so the required expense fields are unchanged (`date`, `amount`, `categoryId`, `subcategoryId`).
+- Migration of existing data: each old text value maps to the first payment method of that type (`WALLET`/`OTHER` get a method created only if used); `paid_by_id` is left empty for existing rows.
+
+**API**
+- Expenses and series: request fields `paymentMethodId` and `paidById` (ids or `null`); responses embed `paymentMethod: {id, name, type} | null` and `paidBy: {id, name} | null`. A series applies both to every entry (bulk edit and extension included).
+- List/summary filters: `paymentMethodId=<id>` or `paymentMethodId=none` (entries without one), and `paidById=<id>`. The old `paymentMethod=<TYPE>` filter is removed.
+- `GET /payment-method-types`: the allowed types. `/payment-methods` (`GET ?active=true`, `POST`, `GET|PUT|DELETE /{id}`) and `/participants` (`GET`, `POST`, `GET|PUT|DELETE /{id}`) are full CRUD. Payment method bodies: `{type, bankName?, last4?, nickname?, belongsToId?, expiryDate?, isActive?}` (`isActive` defaults to true).
+- Rules: duplicate participant name → 409; deleting a participant that owns a payment method or paid an entry → 409; deleting a payment method used by any entry or series → 409 ("mark it inactive instead"); unknown `paymentMethodId`/`paidById`/`belongsToId` → 400.
+- **Inactive methods** cannot be chosen for new entries or series, nor switched to on an existing entry; an entry or series that already uses one may keep it when edited.
+
+**UI**
+- Add/Edit form: *Payment method* (active methods, labelled with the owner; "Not specified") and *Paid by* (participants; "Not specified"). Picking a method that belongs to someone pre-fills *Paid by* when it is still empty. An entry's current method stays selectable even if it has since been deactivated. The series "apply to all" action also applies payer and method.
+- List: new *Paid by* column and *Payment method* / *Paid by* filters (the method filter includes "Not specified" and inactive methods so old entries can be found); the "current filters" totals follow them.
+- `/payment-methods`: create/edit form (last-4 field only for cards), cards showing owner, expiry and *Inactive* / *Expired* flags, one-click activate/deactivate, delete. `/participants`: add, rename, delete. Server explanations for blocked deletes and duplicates are shown as toasts.
+

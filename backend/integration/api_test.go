@@ -57,12 +57,16 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	cats := repository.NewCategoryRepo(pool)
+	methods := repository.NewPaymentMethodRepo(pool)
+	people := repository.NewParticipantRepo(pool)
 	server = httptest.NewServer(handler.NewRouter(handler.Deps{
-		Expenses:   service.NewExpenseService(repository.NewExpenseRepo(pool), cats),
-		Categories: service.NewCategoryService(cats),
-		Recurring:  service.NewRecurringService(repository.NewRecurringRepo(pool), cats),
-		Pinger:     pool,
-		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Expenses:       service.NewExpenseService(repository.NewExpenseRepo(pool), cats, methods, people),
+		Categories:     service.NewCategoryService(cats),
+		Recurring:      service.NewRecurringService(repository.NewRecurringRepo(pool), cats, methods, people),
+		Participants:   service.NewParticipantService(people),
+		PaymentMethods: service.NewPaymentMethodService(methods, people),
+		Pinger:         pool,
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}))
 	code := m.Run()
 	server.Close()
@@ -70,13 +74,54 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// reset empties all tables so every test starts from a clean slate.
+// Ids of the baseline participants and payment methods that reset() installs.
+const (
+	riju  = 1
+	maddy = 2
+
+	pmUPI        = 1
+	pmCash       = 2
+	pmNetBanking = 3
+	pmCredit     = 4 // HDFC Bank credit card, belongs to Riju
+	pmDebit      = 5 // SBI debit card, belongs to Maddy
+)
+
+var pmIDs = map[string]int64{"UPI": pmUPI, "CASH": pmCash}
+
+// reset empties all tables and reinstalls the baseline participants and payment
+// methods (the same rows migration 005 seeds), so every test starts from a clean slate.
 func reset(t *testing.T) {
 	t.Helper()
-	if _, err := pool.Exec(context.Background(),
-		`TRUNCATE expenses, recurring_expenses, subcategories, categories RESTART IDENTITY CASCADE`); err != nil {
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `TRUNCATE expenses, recurring_expenses, subcategories, categories,
+		payment_methods, participants RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, `
+INSERT INTO participants (name) VALUES ('Riju'), ('Maddy');
+INSERT INTO payment_methods (type, bank_name, last4, nickname, belongs_to, expiry_date) VALUES
+  ('UPI', NULL, NULL, NULL, NULL, NULL),
+  ('CASH', NULL, NULL, NULL, NULL, NULL),
+  ('NET_BANKING', NULL, NULL, NULL, NULL, NULL),
+  ('CREDIT_CARD', 'HDFC Bank', '1234', NULL, 1, DATE '2028-08-31'),
+  ('DEBIT_CARD', 'SBI', '5678', NULL, 2, DATE '2027-11-30')`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// pmOf returns the id of an embedded payment method / payer ref, or 0 when it is null.
+func refID(v any) int64 {
+	if v == nil {
+		return 0
+	}
+	return id(v.(map[string]any)["id"])
+}
+
+func refName(v any) string {
+	if v == nil {
+		return ""
+	}
+	return v.(map[string]any)["name"].(string)
 }
 
 type resp struct {
@@ -136,8 +181,12 @@ func seed(t *testing.T) fixture {
 func addExpense(t *testing.T, cat, sub int64, date string, amount any, pm any) int64 {
 	t.Helper()
 	body := map[string]any{"date": date, "amount": amount, "categoryId": cat, "subcategoryId": sub}
-	if pm != nil {
-		body["paymentMethod"] = pm
+	switch v := pm.(type) {
+	case nil:
+	case string:
+		body["paymentMethodId"] = pmIDs[v]
+	default:
+		body["paymentMethodId"] = v
 	}
 	r := call(t, "POST", "/api/v1/expenses", body)
 	if r.Status != 201 {
@@ -160,14 +209,15 @@ func TestExpenseCRUD(t *testing.T) {
 
 	// create with all fields
 	r := call(t, "POST", "/api/v1/expenses", map[string]any{
-		"date": "2026-03-04", "paymentMethod": "UPI", "amount": 450.5,
+		"date": "2026-03-04", "paymentMethodId": pmUPI, "paidById": riju, "amount": 450.5,
 		"categoryId": f.food, "subcategoryId": f.dining, "description": "Dinner",
 	})
 	if r.Status != 201 {
 		t.Fatalf("create: %d %s", r.Status, r.Raw)
 	}
 	eid := id(r.Body["id"])
-	if r.Body["amount"].(float64) != 450.5 || r.Body["paymentMethod"] != "UPI" || r.Body["date"] != "2026-03-04" {
+	if r.Body["amount"].(float64) != 450.5 || refID(r.Body["paymentMethod"]) != pmUPI || refName(r.Body["paymentMethod"]) != "UPI" ||
+		refName(r.Body["paidBy"]) != "Riju" || r.Body["date"] != "2026-03-04" {
 		t.Errorf("unexpected body: %s", r.Raw)
 	}
 	if r.Body["category"].(map[string]any)["name"] != "Food" || r.Body["subcategory"].(map[string]any)["name"] != "Dining" {
@@ -182,13 +232,13 @@ func TestExpenseCRUD(t *testing.T) {
 
 	// update: change category, drop payment method
 	r = call(t, "PUT", fmt.Sprintf("/api/v1/expenses/%d", eid), map[string]any{
-		"date": "2026-03-05", "paymentMethod": nil, "amount": "1200.00",
+		"date": "2026-03-05", "paymentMethodId": nil, "paidById": maddy, "amount": "1200.00",
 		"categoryId": f.transport, "subcategoryId": f.fuel,
 	})
 	if r.Status != 200 {
 		t.Fatalf("update: %d %s", r.Status, r.Raw)
 	}
-	if r.Body["paymentMethod"] != nil || r.Body["amount"].(float64) != 1200 || r.Body["category"].(map[string]any)["name"] != "Transport" {
+	if r.Body["paymentMethod"] != nil || refName(r.Body["paidBy"]) != "Maddy" || r.Body["amount"].(float64) != 1200 || r.Body["category"].(map[string]any)["name"] != "Transport" {
 		t.Errorf("update not applied: %s", r.Raw)
 	}
 
@@ -212,14 +262,15 @@ func TestOnlyRequiredFields(t *testing.T) {
 	f := seed(t)
 	eid := addExpense(t, f.food, f.groceries, "2026-01-01", 99.99, nil)
 	r := call(t, "GET", fmt.Sprintf("/api/v1/expenses/%d", eid), nil)
-	if r.Body["paymentMethod"] != nil || r.Body["description"] != "" || r.Body["amount"].(float64) != 99.99 {
+	if r.Body["paymentMethod"] != nil || r.Body["paidBy"] != nil || r.Body["description"] != "" || r.Body["amount"].(float64) != 99.99 {
 		t.Errorf("unexpected: %s", r.Raw)
 	}
-	// blank payment method is accepted and stored as null
-	body := map[string]any{"date": "2026-01-01", "amount": 5, "categoryId": f.food, "subcategoryId": f.groceries, "paymentMethod": ""}
+	// explicit nulls are accepted
+	body := map[string]any{"date": "2026-01-01", "amount": 5, "categoryId": f.food, "subcategoryId": f.groceries,
+		"paymentMethodId": nil, "paidById": nil}
 	r = call(t, "POST", "/api/v1/expenses", body)
-	if r.Status != 201 || r.Body["paymentMethod"] != nil {
-		t.Errorf("blank payment method: %d %s", r.Status, r.Raw)
+	if r.Status != 201 || r.Body["paymentMethod"] != nil || r.Body["paidBy"] != nil {
+		t.Errorf("null payment method/payer: %d %s", r.Status, r.Raw)
 	}
 }
 
@@ -237,7 +288,9 @@ func TestExpenseValidation(t *testing.T) {
 		{"missing amount", func(m map[string]any) { delete(m, "amount") }, "amount"},
 		{"zero amount", func(m map[string]any) { m["amount"] = 0 }, "amount"},
 		{"negative amount", func(m map[string]any) { m["amount"] = -3 }, "amount"},
-		{"bad payment method", func(m map[string]any) { m["paymentMethod"] = "CHEQUE" }, "paymentMethod"},
+		{"unknown payment method", func(m map[string]any) { m["paymentMethodId"] = 99999 }, "paymentMethodId"},
+		{"zero payment method", func(m map[string]any) { m["paymentMethodId"] = 0 }, "paymentMethodId"},
+		{"unknown payer", func(m map[string]any) { m["paidById"] = 99999 }, "paidById"},
 		{"missing category", func(m map[string]any) { delete(m, "categoryId") }, "categoryId"},
 		{"missing subcategory", func(m map[string]any) { delete(m, "subcategoryId") }, "subcategoryId"},
 		{"unknown subcategory", func(m map[string]any) { m["subcategoryId"] = 99999 }, "subcategoryId"},
@@ -329,11 +382,11 @@ func TestListPaginationAndFilters(t *testing.T) {
 	if b = list(fmt.Sprintf("categoryId=%d&dateFrom=2026-01-20&dateTo=2026-03-15", f.food)); b["totalItems"].(float64) != 7 {
 		t.Errorf("combined filters: %v", b["totalItems"]) // 6 dining (20-25) + 1 groceries (Mar 10)
 	}
-	if b = list("paymentMethod=CASH"); b["totalItems"].(float64) != 2 {
+	if b = list(fmt.Sprintf("paymentMethodId=%d", pmCash)); b["totalItems"].(float64) != 2 {
 		t.Errorf("payment filter: %v", b["totalItems"])
 	}
-	if b = list("paymentMethod=NONE"); b["totalItems"].(float64) != 5 {
-		t.Errorf("payment NONE filter: %v", b["totalItems"])
+	if b = list("paymentMethodId=none"); b["totalItems"].(float64) != 5 {
+		t.Errorf("payment 'none' filter: %v", b["totalItems"])
 	}
 	if b = list("categoryId=424242"); b["totalItems"].(float64) != 0 || len(items(b)) != 0 {
 		t.Errorf("no results: %v", b)
@@ -350,7 +403,7 @@ func TestListPaginationAndFilters(t *testing.T) {
 	}
 
 	// invalid params
-	for _, q := range []string{"page=0", "pageSize=abc", "dateFrom=bad", "sort=nope", "dateFrom=2026-02-01&dateTo=2026-01-01", "paymentMethod=XYZ", "categoryId=x"} {
+	for _, q := range []string{"page=0", "pageSize=abc", "dateFrom=bad", "sort=nope", "dateFrom=2026-02-01&dateTo=2026-01-01", "paymentMethodId=XYZ", "paymentMethodId=0", "paidById=x", "categoryId=x"} {
 		if r := call(t, "GET", "/api/v1/expenses?"+q, nil); r.Status != 400 {
 			t.Errorf("%s: status %d", q, r.Status)
 		}
@@ -424,8 +477,8 @@ func TestCategoriesAndConflicts(t *testing.T) {
 	}
 }
 
-func TestPaymentMethods(t *testing.T) {
-	r := call(t, "GET", "/api/v1/payment-methods", nil)
+func TestPaymentMethodTypes(t *testing.T) {
+	r := call(t, "GET", "/api/v1/payment-method-types", nil)
 	if r.Status != 200 || !bytes.Contains(r.Raw, []byte("CREDIT_CARD")) {
 		t.Errorf("%d %s", r.Status, r.Raw)
 	}
@@ -485,14 +538,14 @@ func TestRecurringCreateMonthlyClampsAndLinks(t *testing.T) {
 
 func TestRecurringWeekly(t *testing.T) {
 	f := seed(t)
-	r := newSeries(t, f, map[string]any{"frequency": "WEEKLY", "startDate": "2026-12-28", "occurrences": 3, "paymentMethod": "UPI"})
+	r := newSeries(t, f, map[string]any{"frequency": "WEEKLY", "startDate": "2026-12-28", "occurrences": 3, "paymentMethodId": pmUPI, "paidById": maddy})
 	if r.Status != 201 {
 		t.Fatalf("%d %s", r.Status, r.Raw)
 	}
 	if got := strings.Join(dates(r), ","); got != "2026-12-28,2027-01-04,2027-01-11" {
 		t.Errorf("dates: %s", got)
 	}
-	if r.Body["paymentMethod"] != "UPI" {
+	if refID(r.Body["paymentMethod"]) != pmUPI || refName(r.Body["paidBy"]) != "Maddy" {
 		t.Errorf("payment method: %s", r.Raw)
 	}
 }
@@ -532,7 +585,8 @@ func TestRecurringValidation(t *testing.T) {
 		{"missing amount", map[string]any{"amount": nil}, "amount"},
 		{"zero amount", map[string]any{"amount": 0}, "amount"},
 		{"mismatched subcategory", map[string]any{"subcategoryId": f.fuel}, "subcategoryId"},
-		{"bad payment method", map[string]any{"paymentMethod": "X"}, "paymentMethod"},
+		{"unknown payment method", map[string]any{"paymentMethodId": 9999}, "paymentMethodId"},
+		{"unknown payer", map[string]any{"paidById": 9999}, "paidById"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -591,7 +645,7 @@ func TestRecurringIndividualEditAndDelete(t *testing.T) {
 
 func TestRecurringBulkUpdate(t *testing.T) {
 	f := seed(t)
-	s := newSeries(t, f, map[string]any{"paymentMethod": "UPI"})
+	s := newSeries(t, f, map[string]any{"paymentMethodId": pmUPI, "paidById": riju})
 	rid := id(s.Body["id"])
 	// individually edit one entry first: bulk edit overwrites shared fields on every entry
 	first := id(s.Body["expenses"].([]any)[0].(map[string]any)["id"])
@@ -599,11 +653,11 @@ func TestRecurringBulkUpdate(t *testing.T) {
 		"date": "2026-01-31", "amount": 1, "categoryId": f.food, "subcategoryId": f.dining})
 
 	r := call(t, "PUT", fmt.Sprintf("/api/v1/recurring-expenses/%d", rid), map[string]any{
-		"amount": 300, "categoryId": f.transport, "subcategoryId": f.fuel, "description": "Bulk", "paymentMethod": nil})
+		"amount": 300, "categoryId": f.transport, "subcategoryId": f.fuel, "description": "Bulk", "paymentMethodId": nil, "paidById": maddy})
 	if r.Status != 200 {
 		t.Fatalf("%d %s", r.Status, r.Raw)
 	}
-	if r.Body["amount"].(float64) != 300 || r.Body["paymentMethod"] != nil || r.Body["category"].(map[string]any)["name"] != "Transport" {
+	if r.Body["amount"].(float64) != 300 || r.Body["paymentMethod"] != nil || refName(r.Body["paidBy"]) != "Maddy" || r.Body["category"].(map[string]any)["name"] != "Transport" {
 		t.Errorf("template not updated: %s", r.Raw)
 	}
 	if got := strings.Join(dates(r), ","); got != "2026-01-31,2026-02-28,2026-03-31,2026-04-30" {
@@ -611,7 +665,7 @@ func TestRecurringBulkUpdate(t *testing.T) {
 	}
 	for _, e := range r.Body["expenses"].([]any) {
 		m := e.(map[string]any)
-		if m["amount"].(float64) != 300 || m["description"] != "Bulk" || m["paymentMethod"] != nil ||
+		if m["amount"].(float64) != 300 || m["description"] != "Bulk" || m["paymentMethod"] != nil || refName(m["paidBy"]) != "Maddy" ||
 			m["subcategory"].(map[string]any)["name"] != "Fuel" || id(m["recurringExpenseId"]) != rid {
 			t.Errorf("entry not bulk-updated: %v", m)
 		}
@@ -785,10 +839,10 @@ func TestRecurringEndDateLimits(t *testing.T) {
 
 func TestRecurringExtend(t *testing.T) {
 	f := seed(t)
-	s := newSeries(t, f, map[string]any{"paymentMethod": "UPI"}) // monthly from 31 Jan, 4 entries
+	s := newSeries(t, f, map[string]any{"paymentMethodId": pmUPI}) // monthly from 31 Jan, 4 entries
 	rid := id(s.Body["id"])
 
-	r := putSeries(t, rid, f, map[string]any{"occurrences": 6, "amount": 300, "paymentMethod": "CASH", "description": "Gym v2"})
+	r := putSeries(t, rid, f, map[string]any{"occurrences": 6, "amount": 300, "paymentMethodId": pmCash, "description": "Gym v2"})
 	if r.Status != 200 {
 		t.Fatalf("%d %s", r.Status, r.Raw)
 	}
@@ -800,7 +854,7 @@ func TestRecurringExtend(t *testing.T) {
 	}
 	for _, e := range r.Body["expenses"].([]any) { // old and new entries all carry the new template values
 		m := e.(map[string]any)
-		if m["amount"].(float64) != 300 || m["paymentMethod"] != "CASH" || m["description"] != "Gym v2" || id(m["recurringExpenseId"]) != rid {
+		if m["amount"].(float64) != 300 || refID(m["paymentMethod"]) != pmCash || m["description"] != "Gym v2" || id(m["recurringExpenseId"]) != rid {
 			t.Errorf("entry: %v", m)
 		}
 	}
@@ -808,7 +862,7 @@ func TestRecurringExtend(t *testing.T) {
 		t.Errorf("total entries %v", entryCount(t))
 	}
 	// extend by end date (to Sept => 31 Jul, 31 Aug added)
-	r = putSeries(t, rid, f, map[string]any{"amount": 300, "paymentMethod": "CASH", "description": "Gym v2", "endDate": "2026-08-31"})
+	r = putSeries(t, rid, f, map[string]any{"amount": 300, "paymentMethodId": pmCash, "description": "Gym v2", "endDate": "2026-08-31"})
 	if r.Status != 200 || len(dates(r)) != 8 || r.Body["endDate"] != "2026-08-31" || r.Body["occurrences"].(float64) != 8 {
 		t.Errorf("extend by end date: %d %s", r.Status, r.Raw)
 	}
@@ -1103,7 +1157,7 @@ func TestSummaryFiltersOnlyAffectFilteredScope(t *testing.T) {
 	if f := s["filtered"]; f["income"] != 5000 || f["expense"] != 0 {
 		t.Errorf("subcategory filter: %v", f)
 	}
-	s = summary(t, "today=2026-12-26&paymentMethod=CASH")
+	s = summary(t, fmt.Sprintf("today=2026-12-26&paymentMethodId=%d", pmCash))
 	if f := s["filtered"]; f["expense"] != 1300 || f["income"] != 0 {
 		t.Errorf("payment filter: %v", f)
 	}

@@ -25,18 +25,18 @@ func (r *RecurringRepo) Create(ctx context.Context, in domain.RecurringInput, da
 
 	var id int64
 	err = tx.QueryRow(ctx, `
-INSERT INTO recurring_expenses (frequency, start_date, occurrences, payment_method, amount_paise, category_id, subcategory_id, description)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-		in.Frequency, in.Date, len(dates), in.PaymentMethod, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description).Scan(&id)
+INSERT INTO recurring_expenses (frequency, start_date, occurrences, payment_method_id, paid_by_id, amount_paise, category_id, subcategory_id, description)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+		in.Frequency, in.Date, len(dates), in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description).Scan(&id)
 	if err != nil {
 		return nil, mapErr(err)
 	}
 	batch := &pgx.Batch{}
 	for _, d := range dates {
 		batch.Queue(`
-INSERT INTO expenses (expense_date, payment_method, amount_paise, category_id, subcategory_id, description, recurring_expense_id)
-VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-			d, in.PaymentMethod, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, id)
+INSERT INTO expenses (expense_date, payment_method_id, paid_by_id, amount_paise, category_id, subcategory_id, description, recurring_expense_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+			d, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, id)
 	}
 	br := tx.SendBatch(ctx, batch)
 	for range dates {
@@ -56,18 +56,24 @@ VALUES ($1,$2,$3,$4,$5,$6,$7)`,
 
 func (r *RecurringRepo) Get(ctx context.Context, id int64) (*domain.RecurringExpense, error) {
 	var re domain.RecurringExpense
+	var refs pmRefCols
 	err := r.pool.QueryRow(ctx, `
-SELECT r.id, r.frequency, r.start_date, r.occurrences, r.payment_method, r.amount_paise,
-       c.id, c.name, c.color, c.type, s.id, s.name, r.description, r.created_at, r.updated_at
+SELECT r.id, r.frequency, r.start_date, r.occurrences, r.amount_paise,
+       c.id, c.name, c.color, c.type, s.id, s.name, r.description, r.created_at, r.updated_at,
+       pm.id, pm.type, pm.nickname, pm.bank_name, pm.last4, pb.id, pb.name
 FROM recurring_expenses r
 JOIN categories c ON c.id = r.category_id
 JOIN subcategories s ON s.id = r.subcategory_id
-WHERE r.id = $1`, id).Scan(&re.ID, &re.Frequency, &re.StartDate, &re.Occurrences, &re.PaymentMethod, &re.AmountPaise,
+LEFT JOIN payment_methods pm ON pm.id = r.payment_method_id
+LEFT JOIN participants pb    ON pb.id = r.paid_by_id
+WHERE r.id = $1`, id).Scan(&re.ID, &re.Frequency, &re.StartDate, &re.Occurrences, &re.AmountPaise,
 		&re.Category.ID, &re.Category.Name, &re.Category.Color, &re.Category.Type, &re.Subcategory.ID, &re.Subcategory.Name,
-		&re.Description, &re.CreatedAt, &re.UpdatedAt)
+		&re.Description, &re.CreatedAt, &re.UpdatedAt,
+		&refs.pmID, &refs.pmType, &refs.pmNick, &refs.pmBank, &refs.pmL4, &refs.payerID, &refs.payerName)
 	if err != nil {
 		return nil, mapErr(err)
 	}
+	re.PaymentMethod, re.PaidBy = refs.refs()
 	rows, err := r.pool.Query(ctx, selectExpense+" WHERE e.recurring_expense_id = $1 ORDER BY e.expense_date, e.id", id)
 	if err != nil {
 		return nil, err
@@ -91,15 +97,15 @@ func (r *RecurringRepo) Update(ctx context.Context, id int64, in domain.Recurrin
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	// occurrences = COALESCE(new, existing): $7 is NULL when the length is unchanged
+	// occurrences = COALESCE(new, existing): $8 is NULL when the length is unchanged
 	var newOcc *int
 	if plan.Occurrences > 0 {
 		newOcc = &plan.Occurrences
 	}
 	tag, err := tx.Exec(ctx, `
-UPDATE recurring_expenses SET payment_method=$2, amount_paise=$3, category_id=$4, subcategory_id=$5,
-       description=$6, occurrences=COALESCE($7, occurrences), updated_at=now() WHERE id=$1`,
-		id, in.PaymentMethod, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, newOcc)
+UPDATE recurring_expenses SET payment_method_id=$2, paid_by_id=$3, amount_paise=$4, category_id=$5, subcategory_id=$6,
+       description=$7, occurrences=COALESCE($8, occurrences), updated_at=now() WHERE id=$1`,
+		id, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, newOcc)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -107,9 +113,9 @@ UPDATE recurring_expenses SET payment_method=$2, amount_paise=$3, category_id=$4
 		return nil, domain.ErrNotFound
 	}
 	if _, err := tx.Exec(ctx, `
-UPDATE expenses SET payment_method=$2, amount_paise=$3, category_id=$4, subcategory_id=$5,
-       description=$6, updated_at=now() WHERE recurring_expense_id=$1`,
-		id, in.PaymentMethod, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description); err != nil {
+UPDATE expenses SET payment_method_id=$2, paid_by_id=$3, amount_paise=$4, category_id=$5, subcategory_id=$6,
+       description=$7, updated_at=now() WHERE recurring_expense_id=$1`,
+		id, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description); err != nil {
 		return nil, mapErr(err)
 	}
 	if plan.DeleteAfter != nil {
@@ -120,9 +126,9 @@ UPDATE expenses SET payment_method=$2, amount_paise=$3, category_id=$4, subcateg
 	}
 	for _, d := range plan.AddDates {
 		if _, err := tx.Exec(ctx, `
-INSERT INTO expenses (expense_date, payment_method, amount_paise, category_id, subcategory_id, description, recurring_expense_id)
-VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-			d, in.PaymentMethod, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, id); err != nil {
+INSERT INTO expenses (expense_date, payment_method_id, paid_by_id, amount_paise, category_id, subcategory_id, description, recurring_expense_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+			d, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, id); err != nil {
 			return nil, mapErr(err)
 		}
 	}

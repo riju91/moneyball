@@ -122,8 +122,8 @@ func TestRecurringGetUpdateDelete(t *testing.T) {
 	if rec := do(t, r, "GET", "/api/v1/recurring-expenses/4", ""); rec.Code != 200 {
 		t.Errorf("get %d", rec.Code)
 	}
-	rec := do(t, r, "PUT", "/api/v1/recurring-expenses/4", `{"amount":75,"categoryId":1,"subcategoryId":2,"paymentMethod":"CASH"}`)
-	if rec.Code != 200 || f.updated.AmountPaise != 7500 || *f.updated.PaymentMethod != "CASH" {
+	rec := do(t, r, "PUT", "/api/v1/recurring-expenses/4", `{"amount":75,"categoryId":1,"subcategoryId":2,"paymentMethodId":5,"paidById":2}`)
+	if rec.Code != 200 || f.updated.AmountPaise != 7500 || *f.updated.PaymentMethodID != 5 || *f.updated.PaidByID != 2 {
 		t.Errorf("update %d %+v", rec.Code, f.updated)
 	}
 	if rec := do(t, r, "PUT", "/api/v1/recurring-expenses/4", `{"categoryId":1}`); rec.Code != 400 {

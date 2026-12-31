@@ -21,6 +21,22 @@ export const todayISO = () => {
 export const paymentLabel = (m: string | null) =>
   m ? m.split("_").map((w) => w[0] + w.slice(1).toLowerCase()).join(" ").replace("Upi", "UPI") : "";
 
+export const isCardType = (t: string) => t === "CREDIT_CARD" || t === "DEBIT_CARD";
+
+/** Client-side check of the payment method form (the server re-validates). */
+export function validatePaymentMethod(f: { type: string; bankName: string; last4: string }): Record<string, string> {
+  const e: Record<string, string> = {};
+  if (!f.type) e.type = "Select a type";
+  if (isCardType(f.type)) {
+    if (!f.bankName.trim()) e.bankName = "Bank name is required for cards";
+    if (!/^\d{4}$/.test(f.last4.trim())) e.last4 = "Enter the last 4 digits of the card";
+  }
+  return e;
+}
+
+/** True when an expiry date (YYYY-MM-DD) is before today. */
+export const isExpired = (expiry: string | null, today = todayISO()) => Boolean(expiry) && (expiry as string) < today;
+
 const AMOUNT_RE = /^\d+(\.\d{1,2})?$/;
 
 export type LengthMode = "count" | "date";
