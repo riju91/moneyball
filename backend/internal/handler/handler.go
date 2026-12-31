@@ -52,6 +52,7 @@ func NewRouter(d Deps) http.Handler {
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Route("/expenses", func(r chi.Router) {
 			r.Get("/", h.listExpenses)
+			r.Get("/export", h.exportExpenses)
 			r.Post("/", h.createExpense)
 			r.Get("/{id}", h.getExpense)
 			r.Put("/{id}", h.updateExpense)

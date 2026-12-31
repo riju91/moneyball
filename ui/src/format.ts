@@ -172,3 +172,9 @@ export function niceScale(max: number, ticks = 4): { top: number; step: number }
   const step = (frac <= 1 ? 1 : frac <= 2 ? 2 : frac <= 2.5 ? 2.5 : frac <= 5 ? 5 : 10) * pow;
   return { top: step * Math.ceil(max / step), step };
 }
+
+/** moneyball-expenses-2026-12-01_to_2026-12-31.csv, or ...-<today>.csv when no date range is set */
+export function exportFilename(f: { dateFrom?: string; dateTo?: string }, today = todayISO()): string {
+  const range = f.dateFrom && f.dateTo ? `${f.dateFrom}_to_${f.dateTo}` : f.dateFrom ? `from_${f.dateFrom}` : f.dateTo ? `until_${f.dateTo}` : today;
+  return `moneyball-expenses-${range}.csv`;
+}

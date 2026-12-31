@@ -10,13 +10,13 @@ export class ApiError extends Error {
 
 const BASE = API_ORIGIN + "/api/v1";
 
-async function request<T>(path: string, init?: RequestInit, creds?: string): Promise<T> {
+/** Sends an authenticated request; network failures and timeouts become ApiError(0, ...). */
+async function send(path: string, init?: RequestInit, creds?: string): Promise<Response> {
   const auth = creds ?? authHeader();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
-  let res: Response;
   try {
-    res = await fetch(BASE + path, {
+    return await fetch(BASE + path, {
       ...init,
       signal: ctrl.signal,
       headers: { "Content-Type": "application/json", ...(auth ? { Authorization: auth } : {}), ...(init?.headers ?? {}) },
@@ -29,14 +29,21 @@ async function request<T>(path: string, init?: RequestInit, creds?: string): Pro
   } finally {
     clearTimeout(timer);
   }
-  if (res.status === 204) return undefined as T;
+}
+
+/** Turns a non-2xx response into an ApiError (and signs the mobile app out on 401). */
+async function fail(res: Response, creds?: string): Promise<never> {
   const body = await res.json().catch(() => null);
-  if (!res.ok) {
-    // a rejected session sends the app back to the sign-in screen (not for the sign-in attempt itself)
-    if (res.status === 401 && !creds && IS_NATIVE_APP) clearCredentials();
-    throw new ApiError(res.status, body?.error?.message ?? res.statusText, body?.error?.fields ?? {});
-  }
-  return body as T;
+  // a rejected session sends the app back to the sign-in screen (not for the sign-in attempt itself)
+  if (res.status === 401 && !creds && IS_NATIVE_APP) clearCredentials();
+  throw new ApiError(res.status, body?.error?.message ?? res.statusText, body?.error?.fields ?? {});
+}
+
+async function request<T>(path: string, init?: RequestInit, creds?: string): Promise<T> {
+  const res = await send(path, init, creds);
+  if (res.status === 204) return undefined as T;
+  if (!res.ok) return fail(res, creds);
+  return (await res.json().catch(() => null)) as T;
 }
 
 export const api = {
@@ -46,6 +53,14 @@ export const api = {
     const q = new URLSearchParams();
     (Object.entries(f) as [string, string | undefined][]).forEach(([k, v]) => v && q.set(k, v));
     return request(`/expenses?${q.toString()}`);
+  },
+  /** Every entry matching the filters as a CSV file (page is ignored). */
+  async exportExpenses(f: ListFilters): Promise<Blob> {
+    const q = new URLSearchParams();
+    (Object.entries(f) as [string, string | undefined][]).forEach(([k, v]) => v && k !== "page" && q.set(k, v));
+    const res = await send(`/expenses/export?${q.toString()}`, { headers: { Accept: "text/csv" } });
+    if (!res.ok) return fail(res);
+    return res.blob();
   },
   getExpense: (id: number | string) => request<Expense>(`/expenses/${id}`),
   createExpense: (p: ExpensePayload) => request<Expense>("/expenses", { method: "POST", body: JSON.stringify(p) }),

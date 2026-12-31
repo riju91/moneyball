@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { CategoryChip, PaymentBadge } from "../components/Chips";
+import { useToast } from "../components/Toast";
+import { saveFile } from "../download";
 import { DefaultMonthGate, FilterBar, useFilters } from "../filters";
-import { formatDate, signedAmount, typeLabel } from "../format";
+import { exportFilename, formatDate, signedAmount, typeLabel } from "../format";
 import type { ExpensePage } from "../types";
 
 /** The filtered, paginated list of entries. Defaults to the current month (see DefaultMonthGate). */
@@ -19,6 +21,8 @@ function ExpenseListView() {
   const [data, setData] = useState<ExpensePage | null>(null);
   const [fetchError, setFetchError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const toast = useToast();
   const error = fetchError || filters.error;
   const query = params.toString();
 
@@ -33,6 +37,20 @@ function ExpenseListView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
 
+  // downloads every entry matching the current filters (not just this page)
+  async function exportCsv() {
+    setExporting(true);
+    try {
+      await saveFile(await api.exportExpenses(f), exportFilename(f));
+      const n = data?.totalItems ?? 0;
+      toast("success", `Exported ${n} ${n === 1 ? "entry" : "entries"} to CSV`);
+    } catch (e) {
+      toast("error", (e as Error).message || "Export failed");
+    } finally {
+      setExporting(false);
+    }
+  }
+
   const page = data?.page ?? 1;
   const edit = (id: number) => navigate(`/expenses/${id}/edit`, { state: { from: location.search } });
 
@@ -41,6 +59,16 @@ function ExpenseListView() {
       <FilterBar filters={filters} />
 
       {error && <div className="alert">⚠ {error}</div>}
+
+      {data && data.totalItems > 0 && (
+        <div className="result-bar">
+          <span className="result-count muted">{data.totalItems} {data.totalItems === 1 ? "entry" : "entries"}</span>
+          <button type="button" className="btn ghost sm" disabled={exporting} onClick={exportCsv}
+            title="Download all entries matching the current filters as a CSV file">
+            {exporting ? "Exporting…" : "⬇ Export CSV"}
+          </button>
+        </div>
+      )}
 
       <section className="card table-card">
         <table className="expense-table">
@@ -70,8 +98,6 @@ function ExpenseListView() {
           </p>
         )}
       </section>
-
-      {data && data.totalItems > 0 && <p className="result-count muted">{data.totalItems} {data.totalItems === 1 ? "entry" : "entries"}</p>}
 
       {data && data.totalPages > 1 && (
         <nav className="pager" aria-label="Pagination">

@@ -7,6 +7,7 @@ package integration
 import (
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1402,5 +1403,122 @@ func TestAnalyticsLimitsMonthlyTrend(t *testing.T) {
 	a := analytics(t, "")
 	if len(a.Monthly) != 36 || a.Monthly[0].Month != "2023-05" || a.Monthly[35].Month != "2026-04" {
 		t.Errorf("want the latest 36 months, got %d: first %s last %s", len(a.Monthly), a.Monthly[0].Month, a.Monthly[len(a.Monthly)-1].Month)
+	}
+}
+
+// ---------- CSV export ----------
+
+func exportCSV(t *testing.T, q string) (*http.Response, [][]string) {
+	t.Helper()
+	res, err := http.Get(server.URL + "/api/v1/expenses/export?" + q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 200 {
+		t.Fatalf("export %q: %d %s", q, res.StatusCode, raw)
+	}
+	rows, err := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(raw, []byte("\xEF\xBB\xBF")))).ReadAll()
+	if err != nil {
+		t.Fatalf("invalid csv: %v\n%s", err, raw)
+	}
+	return res, rows
+}
+
+func TestExportCSVFiltersAndContent(t *testing.T) {
+	x := seedTyped(t)
+	addPaid(t, x.salary, x.salarySub, "2026-11-01", 50000, 0, riju)
+	addPaid(t, x.food, x.foodSub, "2026-11-05", 1200.5, pmUPI, riju)
+	addPaid(t, x.food, x.foodSub, "2026-12-05", 300, pmCash, maddy)
+	r := call(t, "POST", "/api/v1/expenses", map[string]any{"date": "2026-12-09", "amount": 99.99, "categoryId": x.food, "subcategoryId": x.foodSub,
+		"description": "=SUM(A1), \"quoted\"\nnewline"})
+	if r.Status != 201 {
+		t.Fatalf("create: %d %s", r.Status, r.Raw)
+	}
+
+	res, rows := exportCSV(t, "")
+	if res.Header.Get("Content-Type") != "text/csv; charset=utf-8" || !strings.Contains(res.Header.Get("Content-Disposition"), "attachment") {
+		t.Errorf("headers: %v", res.Header)
+	}
+	if len(rows) != 5 || rows[0][0] != "ID" || rows[0][7] != "Amount (INR)" {
+		t.Fatalf("all entries expected (header + 4): %v", rows)
+	}
+	// default order: newest first
+	if rows[1][1] != "2026-12-09" || rows[4][1] != "2026-11-01" {
+		t.Errorf("order: %v", rows)
+	}
+	byDate := map[string][]string{}
+	for _, row := range rows[1:] {
+		byDate[row[1]] = row
+	}
+	if g := byDate["2026-11-01"]; g[2] != "Income" || g[3] != "Salary" || g[5] != "" || g[6] != "Riju" || g[7] != "50000.00" || g[9] != "No" {
+		t.Errorf("income row: %q", g)
+	}
+	if g := byDate["2026-11-05"]; g[2] != "Expense" || g[5] != "UPI" || g[7] != "1200.50" {
+		t.Errorf("expense row: %q", g)
+	}
+	if g := byDate["2026-12-09"]; g[7] != "99.99" || g[8] != "'=SUM(A1), \"quoted\"\nnewline" {
+		t.Errorf("description must be neutralised but intact: %q", g)
+	}
+
+	// the same filters as the list narrow the export
+	if _, rows := exportCSV(t, "categoryType=INCOME"); len(rows) != 2 || rows[1][3] != "Salary" {
+		t.Errorf("type filter: %v", rows)
+	}
+	if _, rows := exportCSV(t, "dateFrom=2026-12-01&dateTo=2026-12-31"); len(rows) != 3 {
+		t.Errorf("date range: %v", rows)
+	}
+	if _, rows := exportCSV(t, fmt.Sprintf("paidById=%d", maddy)); len(rows) != 2 || rows[1][6] != "Maddy" {
+		t.Errorf("payer: %v", rows)
+	}
+	if _, rows := exportCSV(t, "paymentMethodId=none"); len(rows) != 3 { // salary + the described entry have no method
+		t.Errorf("no payment method: %v", rows)
+	}
+	if _, rows := exportCSV(t, "sort=amount_desc"); rows[1][7] != "50000.00" || rows[4][7] != "99.99" {
+		t.Errorf("sort: %v", rows)
+	}
+	if _, rows := exportCSV(t, "dateFrom=2000-01-01&dateTo=2000-01-02"); len(rows) != 1 {
+		t.Errorf("empty result should be only the header: %v", rows)
+	}
+	// export must match what the list reports for the same filters
+	q := "categoryType=EXPENSE&dateFrom=2026-11-01"
+	l := call(t, "GET", "/api/v1/expenses?"+q, nil)
+	if _, rows := exportCSV(t, q); float64(len(rows)-1) != l.Body["totalItems"].(float64) {
+		t.Errorf("export has %d rows, list says %v", len(rows)-1, l.Body["totalItems"])
+	}
+	if r := call(t, "GET", "/api/v1/expenses/export?dateFrom=bad", nil); r.Status != 400 {
+		t.Errorf("bad filter: %d", r.Status)
+	}
+	// /export must not be mistaken for an expense id
+	if r := call(t, "GET", "/api/v1/expenses/export?categoryType=BOGUS", nil); r.Status != 400 {
+		t.Errorf("invalid type: %d", r.Status)
+	}
+}
+
+func TestExportCSVIncludesEveryPageAndRecurringFlag(t *testing.T) {
+	x := seedTyped(t)
+	for i := 0; i < 130; i++ { // more than one export page
+		addPaid(t, x.food, x.foodSub, fmt.Sprintf("2026-%02d-%02d", i/28+1, i%28+1), float64(i+1), 0, 0)
+	}
+	newSeries(t, fixture{food: x.food, dining: x.foodSub}, nil)
+	_, rows := exportCSV(t, "")
+	l := call(t, "GET", "/api/v1/expenses?pageSize=1", nil)
+	total := int(l.Body["totalItems"].(float64))
+	if len(rows)-1 != total || total <= 130 {
+		t.Fatalf("export has %d rows, list says %d", len(rows)-1, total)
+	}
+	ids, recurring := map[string]bool{}, 0
+	for _, row := range rows[1:] {
+		if ids[row[0]] {
+			t.Fatalf("row %s exported twice across pages", row[0])
+		}
+		ids[row[0]] = true
+		if row[9] == "Yes" {
+			recurring++
+		}
+	}
+	if recurring == 0 || recurring == total {
+		t.Errorf("recurring flag: %d of %d", recurring, total)
 	}
 }
