@@ -118,6 +118,9 @@ func buildWhere(f domain.ExpenseFilter) (string, []any) {
 		args = append(args, v)
 		conds = append(conds, fmt.Sprintf(cond, len(args)))
 	}
+	if f.CategoryType != "" {
+		add("e.category_id IN (SELECT id FROM categories WHERE type = $%d)", f.CategoryType)
+	}
 	if f.CategoryID != nil {
 		add("e.category_id = $%d", *f.CategoryID)
 	}

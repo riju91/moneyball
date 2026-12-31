@@ -99,6 +99,7 @@ const (
 )
 
 type ExpenseFilter struct {
+	CategoryType    string // INCOME, EXPENSE or INVESTMENT; empty = any
 	CategoryID      *int64
 	SubcategoryID   *int64
 	DateFrom        *time.Time

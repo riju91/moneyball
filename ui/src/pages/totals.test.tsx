@@ -65,7 +65,7 @@ describe("savings totals", () => {
     vi.spyOn(api, "categories").mockResolvedValue([{ id: 3, name: "Salary", color: "#16a34a", type: "INCOME", subcategories: [] }]);
     renderList();
     await screen.findByTestId("panel-ytd");
-    await userEvent.selectOptions(screen.getAllByRole("combobox")[0], "3");
+    await userEvent.selectOptions(screen.getByLabelText("Category"), "3");
     await waitFor(() => expect(api.summary).toHaveBeenLastCalledWith(expect.objectContaining({ categoryId: "3" }), expect.any(String)));
   });
 });

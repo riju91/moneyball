@@ -6,7 +6,7 @@ import TotalsPanel from "../components/TotalsPanel";
 import { formatDate, monthStartISO, signedAmount, todayISO, typeLabel } from "../format";
 import type { Category, ExpensePage, Participant, PaymentMethod, Summary } from "../types";
 
-const KEYS = ["categoryId", "subcategoryId", "dateFrom", "dateTo", "paymentMethodId", "paidById", "page"] as const;
+const KEYS = ["categoryType", "categoryId", "subcategoryId", "dateFrom", "dateTo", "paymentMethodId", "paidById", "page"] as const;
 
 const FILTER_KEYS = KEYS.filter((k) => k !== "page");
 
@@ -64,8 +64,15 @@ function ExpenseListView() {
     setParams(next);
   };
 
+  // the category list narrows to the chosen type
+  const visibleCategories = f.categoryType ? categories.filter((c) => c.type === f.categoryType) : categories;
   const subs = categories.find((c) => String(c.id) === f.categoryId)?.subcategories ?? [];
+  const onTypeChange = (type: string) => {
+    const keep = categories.find((c) => String(c.id) === f.categoryId)?.type === type;
+    update(keep || !type ? { categoryType: type } : { categoryType: type, categoryId: "", subcategoryId: "" });
+  };
   const hasFilters = FILTER_KEYS.some((k) => f[k]);
+  const hasOtherFilters = Boolean(f.categoryType || f.categoryId || f.subcategoryId || f.paymentMethodId || f.paidById);
   const isThisMonth = f.dateFrom === monthStartISO() && f.dateTo === todayISO();
   const page = data?.page ?? 1;
   const edit = (id: number) => navigate(`/expenses/${id}/edit`, { state: { from: location.search } });
@@ -77,14 +84,20 @@ function ExpenseListView() {
         <TotalsPanel testId="panel-month" accent="grad-3" title="This month"
           subtitle={new Date().toLocaleDateString("en-GB", { month: "long", year: "numeric" })} totals={summary?.month} />
         <TotalsPanel testId="panel-filtered" accent="grad-2" title="Current filters"
-          subtitle={`${!hasFilters ? "All time" : isThisMonth && !f.categoryId && !f.subcategoryId && !f.paymentMethodId && !f.paidById ? "This month so far" : "Filtered"}${data ? ` · ${data.totalItems} entries` : ""}`} totals={summary?.filtered} />
+          subtitle={`${!hasFilters ? "All time" : isThisMonth && !hasOtherFilters ? "This month so far" : "Filtered"}${data ? ` · ${data.totalItems} entries` : ""}`} totals={summary?.filtered} />
       </section>
 
       <section className="card filters" aria-label="Filters">
+        <label>Type
+          <select value={f.categoryType} onChange={(e) => onTypeChange(e.target.value)}>
+            <option value="">All types</option>
+            {(["INCOME", "EXPENSE", "INVESTMENT"] as const).map((t) => <option key={t} value={t}>{typeLabel(t)}</option>)}
+          </select>
+        </label>
         <label>Category
           <select value={f.categoryId} onChange={(e) => update({ categoryId: e.target.value, subcategoryId: "" })}>
             <option value="">All categories</option>
-            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            {visibleCategories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </label>
         <label>Subcategory
@@ -113,7 +126,7 @@ function ExpenseListView() {
           </select>
         </label>
         <div className="filter-actions">
-          <button className="btn ghost" disabled={isThisMonth && !f.categoryId && !f.subcategoryId && !f.paymentMethodId && !f.paidById}
+          <button className="btn ghost" disabled={isThisMonth && !hasOtherFilters}
             onClick={() => setParams(new URLSearchParams(monthQuery()))}>This month</button>
           <button className="btn ghost" disabled={!hasFilters} onClick={() => setParams(new URLSearchParams({ all: "1" }))}>Clear</button>
         </div>

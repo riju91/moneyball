@@ -221,3 +221,7 @@ Supersedes the text `payment_method` column described in §4/§5.
 ## 17. Default list filter (v1.5)
 Opening the expense list with no filters in the URL redirects to **the current month, from the 1st until today** (`dateFrom`/`dateTo` are written into the URL, so the list, the "Current filters" totals panel and the date inputs agree). *Clear* shows all time and records it as `all=1` in the URL, so it survives reloads and back navigation from the edit page; emptying the last filter by hand does the same. A *This month* button restores the default. Year-to-date and this-month panels are unaffected.
 
+## 18. Category type filter (v1.6)
+- List and summary accept `categoryType=INCOME|EXPENSE|INVESTMENT` (case-insensitive; anything else is a 400). It combines with every other filter (an incompatible category simply yields no rows) and drives the "Current filters" totals; the year-to-date and this-month panels still ignore filters.
+- Dashboard: a *Type* filter ("All types", Income, Expense, Investment) sits before *Category*. Choosing a type narrows the category list to that type and drops a selected category of another type; a selected category of the same type is kept. The type is kept in the URL like the other filters.
+

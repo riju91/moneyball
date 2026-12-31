@@ -175,6 +175,18 @@ func TestListValidation(t *testing.T) {
 	fields(t, err)
 	_, err = svc.List(context.Background(), domain.ExpenseFilter{PaymentMethodID: ptr64(1), NoPaymentMethod: true})
 	fields(t, err)
+	_, err = svc.List(context.Background(), domain.ExpenseFilter{CategoryType: "SAVINGS"})
+	if _, ok := fields(t, err)["categoryType"]; !ok {
+		t.Errorf("unknown category type should be rejected: %v", err)
+	}
+	for _, typ := range []string{domain.TypeIncome, domain.TypeExpense, domain.TypeInvestment, ""} {
+		if _, err = svc.List(context.Background(), domain.ExpenseFilter{CategoryType: typ}); err != nil {
+			t.Errorf("category type %q should be accepted: %v", typ, err)
+		}
+	}
+	if _, err = svc.Summary(context.Background(), domain.ExpenseFilter{CategoryType: "bogus"}, time.Now()); err == nil {
+		t.Error("summary should validate the category type too")
+	}
 	if _, err = svc.List(context.Background(), domain.ExpenseFilter{NoPaymentMethod: true}); err != nil {
 		t.Errorf("no-payment-method filter should be accepted: %v", err)
 	}

@@ -240,6 +240,22 @@ func TestListFilterByPaymentMethodAndPayer(t *testing.T) {
 	}
 }
 
+func TestListParsesCategoryType(t *testing.T) {
+	f := &fakeExpenses{}
+	if rec := do(t, newRouter(f), "GET", "/api/v1/expenses?categoryType=income", ""); rec.Code != 200 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if f.filter.CategoryType != "INCOME" {
+		t.Errorf("category type not parsed (case-insensitive): %q", f.filter.CategoryType)
+	}
+	if rec := do(t, newRouter(f), "GET", "/api/v1/summary?categoryType=investment&today=2026-01-05", ""); rec.Code != 200 {
+		t.Fatalf("summary status %d", rec.Code)
+	}
+	if f.summaryFilter.CategoryType != "INVESTMENT" {
+		t.Errorf("summary filter: %q", f.summaryFilter.CategoryType)
+	}
+}
+
 func TestCreateExpenseWithPaymentMethodAndPayer(t *testing.T) {
 	f := &fakeExpenses{}
 	rec := do(t, newRouter(f), "POST", "/api/v1/expenses",

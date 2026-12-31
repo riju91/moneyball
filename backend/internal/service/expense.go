@@ -155,6 +155,9 @@ func normalizeFilter(f domain.ExpenseFilter) (domain.ExpenseFilter, *domain.Vali
 	if f.DateFrom != nil && f.DateTo != nil && f.DateFrom.After(*f.DateTo) {
 		ve.Add("dateFrom", "dateFrom must not be after dateTo")
 	}
+	if f.CategoryType != "" && !domain.IsValidCategoryType(f.CategoryType) {
+		ve.Add("categoryType", "must be one of INCOME, EXPENSE, INVESTMENT")
+	}
 	if f.NoPaymentMethod && f.PaymentMethodID != nil {
 		ve.Add("paymentMethodId", "cannot combine a payment method with 'none'")
 	}

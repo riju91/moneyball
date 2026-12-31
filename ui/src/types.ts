@@ -66,6 +66,7 @@ export interface ExpensePage {
 }
 
 export interface ListFilters {
+  categoryType?: string; // INCOME, EXPENSE or INVESTMENT
   categoryId?: string;
   subcategoryId?: string;
   dateFrom?: string;

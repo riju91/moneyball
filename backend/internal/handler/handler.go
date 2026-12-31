@@ -211,6 +211,7 @@ func parseFilter(r *http.Request) (domain.ExpenseFilter, *domain.ValidationError
 	}
 	intParam("page", &f.Page, 1)
 	intParam("pageSize", &f.PageSize, 1)
+	f.CategoryType = strings.ToUpper(q.Get("categoryType"))
 	f.CategoryID = idParam("categoryId")
 	f.SubcategoryID = idParam("subcategoryId")
 	f.DateFrom = dateParam("dateFrom")

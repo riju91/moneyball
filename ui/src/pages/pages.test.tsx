@@ -93,8 +93,47 @@ describe("expense list", () => {
   it("applies the category filter through the API", async () => {
     renderApp();
     await screen.findByText("Dinner");
-    await userEvent.selectOptions(screen.getAllByRole("combobox")[0], "1");
+    await userEvent.selectOptions(screen.getByLabelText("Category"), "1");
     await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ categoryId: "1" })));
+  });
+
+  it("filters by category type and narrows the category list to that type", async () => {
+    vi.mocked(api.categories).mockResolvedValue([
+      ...categories,
+      { id: 3, name: "Salary", color: "#16a34a", type: "INCOME" as const, subcategories: [{ id: 30, categoryId: 3, name: "Monthly" }] },
+    ]);
+    renderApp();
+    await screen.findByText("Dinner");
+    const category = screen.getByLabelText("Category");
+    expect(within(category).getByText("Food")).toBeInTheDocument();
+    expect(within(category).getByText("Salary")).toBeInTheDocument();
+
+    await userEvent.selectOptions(screen.getByLabelText("Type"), "INCOME");
+    await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ categoryType: "INCOME" })));
+    expect(api.summary).toHaveBeenLastCalledWith(expect.objectContaining({ categoryType: "INCOME" }), expect.any(String));
+    expect(within(category).queryByText("Food")).not.toBeInTheDocument();
+    expect(within(category).getByText("Salary")).toBeInTheDocument();
+    expect(screen.getByTestId("panel-filtered")).toHaveTextContent("Filtered");
+
+    // a category of another type is dropped when the type changes; one of the same type is kept
+    await userEvent.selectOptions(category, "3");
+    await userEvent.selectOptions(screen.getByLabelText("Type"), "EXPENSE");
+    await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ categoryType: "EXPENSE", categoryId: "" })));
+    await userEvent.selectOptions(category, "1");
+    await userEvent.selectOptions(screen.getByLabelText("Type"), "EXPENSE");
+    expect(category).toHaveValue("1");
+
+    await userEvent.selectOptions(screen.getByLabelText("Type"), "");
+    await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ categoryType: "" })));
+    expect(within(category).getByText("Salary")).toBeInTheDocument(); // all categories again
+  });
+
+  it("restores the type filter from the URL", async () => {
+    renderApp("/?categoryType=INVESTMENT&dateFrom=2026-01-01");
+    await screen.findByText("Dinner");
+    expect(screen.getByLabelText("Type")).toHaveValue("INVESTMENT");
+    expect(api.listExpenses).toHaveBeenCalledWith(expect.objectContaining({ categoryType: "INVESTMENT" }));
+    expect(screen.getByRole("button", { name: "This month" })).toBeEnabled();
   });
 
   it("filters by payment method and payer, including 'not specified'", async () => {

@@ -1191,3 +1191,60 @@ func TestSummaryCountsRecurringEntriesByType(t *testing.T) {
 		t.Errorf("series income: ytd=%v month=%v", s["ytd"], s["month"])
 	}
 }
+
+func TestFilterByCategoryType(t *testing.T) {
+	x := seedTyped(t)
+	addExpense(t, x.salary, x.salarySub, "2026-12-01", 5000, nil)
+	addExpense(t, x.salary, x.salarySub, "2026-12-15", 700, nil)
+	addExpense(t, x.food, x.foodSub, "2026-12-02", 1000, "CASH")
+	addExpense(t, x.food, x.foodSub, "2026-11-02", 300, nil)
+	addExpense(t, x.invest, x.investSub, "2026-12-03", 2000, nil)
+
+	list := func(q string) map[string]any {
+		t.Helper()
+		r := call(t, "GET", "/api/v1/expenses?"+q, nil)
+		if r.Status != 200 {
+			t.Fatalf("%s: %d %s", q, r.Status, r.Raw)
+		}
+		return r.Body
+	}
+	for _, c := range []struct {
+		q     string
+		count float64
+		total float64
+	}{
+		{"categoryType=INCOME", 2, 5700},
+		{"categoryType=EXPENSE", 2, 1300},
+		{"categoryType=INVESTMENT", 1, 2000},
+		{"categoryType=income", 2, 5700}, // case-insensitive
+		{"", 5, 9000},
+		{"categoryType=EXPENSE&dateFrom=2026-12-01", 1, 1000},
+		{fmt.Sprintf("categoryType=INCOME&categoryId=%d", x.salary), 2, 5700},
+		{fmt.Sprintf("categoryType=INCOME&categoryId=%d", x.food), 0, 0}, // category of another type
+		{fmt.Sprintf("categoryType=EXPENSE&paymentMethodId=%d", pmCash), 1, 1000},
+	} {
+		b := list(c.q)
+		if b["totalItems"].(float64) != c.count || b["totalAmount"].(float64) != c.total {
+			t.Errorf("%q: got %v items / %v, want %v / %v", c.q, b["totalItems"], b["totalAmount"], c.count, c.total)
+		}
+	}
+	if r := call(t, "GET", "/api/v1/expenses?categoryType=SAVINGS", nil); r.Status != 400 || errFields(r)["categoryType"] == nil {
+		t.Errorf("invalid type: %d %s", r.Status, r.Raw)
+	}
+
+	// the filtered scope of the summary follows the type; ytd/month ignore it
+	s := summary(t, "today=2026-12-26&categoryType=INCOME")
+	if f := s["filtered"]; f["income"] != 5700 || f["expense"] != 0 || f["investment"] != 0 || f["savings"] != 5700 {
+		t.Errorf("filtered income: %v", f)
+	}
+	if s["ytd"]["expense"] != 1300 || s["ytd"]["income"] != 5700 || s["month"]["investment"] != 2000 {
+		t.Errorf("ytd/month must ignore the filter: %v %v", s["ytd"], s["month"])
+	}
+	s = summary(t, "today=2026-12-26&categoryType=EXPENSE")
+	if f := s["filtered"]; f["expense"] != 1300 || f["income"] != 0 || f["savings"] != -1300 {
+		t.Errorf("filtered expense: %v", f)
+	}
+	if r := call(t, "GET", "/api/v1/summary?categoryType=nope", nil); r.Status != 400 {
+		t.Errorf("summary invalid type: %d", r.Status)
+	}
+}
