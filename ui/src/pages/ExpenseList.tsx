@@ -1,14 +1,29 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { CategoryChip, PaymentBadge } from "../components/Chips";
 import TotalsPanel from "../components/TotalsPanel";
-import { formatDate, signedAmount, todayISO, typeLabel } from "../format";
+import { formatDate, monthStartISO, signedAmount, todayISO, typeLabel } from "../format";
 import type { Category, ExpensePage, Participant, PaymentMethod, Summary } from "../types";
 
 const KEYS = ["categoryId", "subcategoryId", "dateFrom", "dateTo", "paymentMethodId", "paidById", "page"] as const;
 
+const FILTER_KEYS = KEYS.filter((k) => k !== "page");
+
+/** The default view: the current month, from the 1st up to today. */
+const monthQuery = () => new URLSearchParams({ dateFrom: monthStartISO(), dateTo: todayISO() }).toString();
+
+/**
+ * With no filters in the URL the list defaults to the current month. Once the user
+ * clears the filters the URL carries `all=1`, so "all time" survives reloads and back navigation.
+ */
 export default function ExpenseList() {
+  const [params] = useSearchParams();
+  if (!KEYS.some((k) => params.get(k)) && !params.get("all")) return <Navigate replace to={`/?${monthQuery()}`} />;
+  return <ExpenseListView />;
+}
+
+function ExpenseListView() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -45,11 +60,13 @@ export default function ExpenseList() {
   const update = (patch: Partial<typeof f>) => {
     const next = new URLSearchParams(params);
     Object.entries({ page: "", ...patch }).forEach(([k, v]) => (v ? next.set(k, v) : next.delete(k)));
+    if (FILTER_KEYS.some((k) => next.get(k))) next.delete("all"); else next.set("all", "1");
     setParams(next);
   };
 
   const subs = categories.find((c) => String(c.id) === f.categoryId)?.subcategories ?? [];
-  const hasFilters = Boolean(f.categoryId || f.subcategoryId || f.dateFrom || f.dateTo || f.paymentMethodId || f.paidById);
+  const hasFilters = FILTER_KEYS.some((k) => f[k]);
+  const isThisMonth = f.dateFrom === monthStartISO() && f.dateTo === todayISO();
   const page = data?.page ?? 1;
   const edit = (id: number) => navigate(`/expenses/${id}/edit`, { state: { from: location.search } });
 
@@ -60,7 +77,7 @@ export default function ExpenseList() {
         <TotalsPanel testId="panel-month" accent="grad-3" title="This month"
           subtitle={new Date().toLocaleDateString("en-GB", { month: "long", year: "numeric" })} totals={summary?.month} />
         <TotalsPanel testId="panel-filtered" accent="grad-2" title="Current filters"
-          subtitle={`${hasFilters ? "Filtered" : "All time"}${data ? ` · ${data.totalItems} entries` : ""}`} totals={summary?.filtered} />
+          subtitle={`${!hasFilters ? "All time" : isThisMonth && !f.categoryId && !f.subcategoryId && !f.paymentMethodId && !f.paidById ? "This month so far" : "Filtered"}${data ? ` · ${data.totalItems} entries` : ""}`} totals={summary?.filtered} />
       </section>
 
       <section className="card filters" aria-label="Filters">
@@ -95,7 +112,11 @@ export default function ExpenseList() {
             {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </label>
-        <button className="btn ghost" disabled={!hasFilters} onClick={() => setParams(new URLSearchParams())}>Clear</button>
+        <div className="filter-actions">
+          <button className="btn ghost" disabled={isThisMonth && !f.categoryId && !f.subcategoryId && !f.paymentMethodId && !f.paidById}
+            onClick={() => setParams(new URLSearchParams(monthQuery()))}>This month</button>
+          <button className="btn ghost" disabled={!hasFilters} onClick={() => setParams(new URLSearchParams({ all: "1" }))}>Clear</button>
+        </div>
       </section>
 
       {error && <div className="alert">⚠ {error}</div>}

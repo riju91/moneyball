@@ -218,3 +218,6 @@ Supersedes the text `payment_method` column described in §4/§5.
 - List: new *Paid by* column and *Payment method* / *Paid by* filters (the method filter includes "Not specified" and inactive methods so old entries can be found); the "current filters" totals follow them.
 - `/payment-methods`: create/edit form (last-4 field only for cards), cards showing owner, expiry and *Inactive* / *Expired* flags, one-click activate/deactivate, delete. `/participants`: add, rename, delete. Server explanations for blocked deletes and duplicates are shown as toasts.
 
+## 17. Default list filter (v1.5)
+Opening the expense list with no filters in the URL redirects to **the current month, from the 1st until today** (`dateFrom`/`dateTo` are written into the URL, so the list, the "Current filters" totals panel and the date inputs agree). *Clear* shows all time and records it as `all=1` in the URL, so it survives reloads and back navigation from the edit page; emptying the last filter by hand does the same. A *This month* button restores the default. Year-to-date and this-month panels are unaffected.
+

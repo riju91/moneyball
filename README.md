@@ -37,3 +37,8 @@ Required expense fields: `date`, `amount` (rupees), `categoryId`, `subcategoryId
 ## Deploy (Kubernetes)
 
 `make docker`, push the images to your registry, edit the placeholders in `deploy/k8s/moneyball.yaml` (DB host, secret, ingress host, image names) and `kubectl apply -f` it.
+
+## Production database config (local only)
+
+Production credentials live in `backend/config/config.secret.yaml`, which is gitignored and must never be committed. Run the API against it with `go run ./cmd/server --config config/config.secret.yaml` (from `backend/`).
+

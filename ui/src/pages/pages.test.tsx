@@ -6,6 +6,7 @@ import App from "../App";
 import { api } from "../api";
 import type { ExpensePage } from "../types";
 import { methods, people } from "../testdata";
+import { monthStartISO, todayISO } from "../format";
 
 const categories = [
   { id: 1, name: "Food", color: "#f97316", type: "EXPENSE" as const, subcategories: [{ id: 10, categoryId: 1, name: "Dining" }] },
@@ -48,6 +49,47 @@ describe("expense list", () => {
     expect(screen.getAllByText(/549\.50/).length).toBeGreaterThan(0);
   });
 
+  it("defaults to the current month, from the 1st until today", async () => {
+    renderApp();
+    await screen.findByText("Dinner");
+    const range = { dateFrom: monthStartISO(), dateTo: todayISO() };
+    expect(api.listExpenses).toHaveBeenCalledWith(expect.objectContaining(range));
+    expect(api.summary).toHaveBeenCalledWith(expect.objectContaining(range), todayISO());
+    expect(screen.getByLabelText("From")).toHaveValue(range.dateFrom);
+    expect(screen.getByLabelText("To")).toHaveValue(range.dateTo);
+    expect(monthStartISO()).toMatch(/^\d{4}-\d{2}-01$/);
+    expect(screen.getByRole("button", { name: "This month" })).toBeDisabled();
+  });
+
+  it("keeps explicit filters from the URL instead of the default", async () => {
+    renderApp("/?dateFrom=2026-01-01&dateTo=2026-01-31");
+    await screen.findByText("Dinner");
+    expect(api.listExpenses).toHaveBeenCalledTimes(1);
+    expect(api.listExpenses).toHaveBeenCalledWith(expect.objectContaining({ dateFrom: "2026-01-01", dateTo: "2026-01-31" }));
+    expect(screen.getByRole("button", { name: "This month" })).toBeEnabled();
+  });
+
+  it("Clear shows all time and stays that way; This month restores the default", async () => {
+    renderApp();
+    await screen.findByText("Dinner");
+    await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ dateFrom: "", dateTo: "" })));
+    expect(screen.getByLabelText("From")).toHaveValue("");
+    expect(screen.getByTestId("panel-filtered")).toHaveTextContent("All time");
+    expect(screen.getByRole("button", { name: "Clear" })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "This month" }));
+    await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ dateFrom: monthStartISO(), dateTo: todayISO() })));
+  });
+
+  it("clearing the last date filter by hand also means all time, not the default", async () => {
+    renderApp("/?dateFrom=2026-01-01");
+    await screen.findByText("Dinner");
+    await userEvent.clear(screen.getByLabelText("From"));
+    await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ dateFrom: "" })));
+    expect(screen.getByLabelText("To")).toHaveValue("");
+  });
+
   it("applies the category filter through the API", async () => {
     renderApp();
     await screen.findByText("Dinner");
@@ -66,7 +108,7 @@ describe("expense list", () => {
     await userEvent.selectOptions(screen.getByLabelText("Payment method"), "none");
     await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ paymentMethodId: "none" })));
     await userEvent.click(screen.getByRole("button", { name: "Clear" }));
-    await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ paymentMethodId: "", paidById: "" })));
+    await waitFor(() => expect(api.listExpenses).toHaveBeenLastCalledWith(expect.objectContaining({ paymentMethodId: "", paidById: "", dateFrom: "" })));
   });
 
   it("lists inactive methods in the filter so old entries can still be found", async () => {

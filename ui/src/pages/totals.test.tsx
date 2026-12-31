@@ -42,7 +42,7 @@ describe("savings totals", () => {
     expect(num(within(ytd).getByText(/45,000/).textContent!)).toBe("₹45,000.50");      // expenses
     expect(within(ytd).getByText(/of which invested/).textContent).toMatch(/30,000/);
     expect(screen.getByTestId("panel-month")).toBeInTheDocument();
-    expect(screen.getByTestId("panel-filtered")).toHaveTextContent("All time");
+    expect(screen.getByTestId("panel-filtered")).toHaveTextContent("This month so far");
   });
 
   it("shows negative savings distinctly", async () => {

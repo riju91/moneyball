@@ -21,6 +21,9 @@ export const todayISO = () => {
 export const paymentLabel = (m: string | null) =>
   m ? m.split("_").map((w) => w[0] + w.slice(1).toLowerCase()).join(" ").replace("Upi", "UPI") : "";
 
+/** First day of the month containing `today` (YYYY-MM-DD). */
+export const monthStartISO = (today = todayISO()) => today.slice(0, 8) + "01";
+
 export const isCardType = (t: string) => t === "CREDIT_CARD" || t === "DEBIT_CARD";
 
 /** Client-side check of the payment method form (the server re-validates). */
