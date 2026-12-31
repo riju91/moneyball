@@ -4,3 +4,7 @@ dist/
 .DS_Store
 backend/bin/
 backend/config/config.secret.yaml
+
+# mobile build config (address of the deployed API)
+ui/.env.mobile
+ui/.env.mobile.local

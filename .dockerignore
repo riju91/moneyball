@@ -12,3 +12,6 @@ docs
 deploy
 backend/integration
 **/*_test.go
+ui/android
+ui/ios
+ui/assets

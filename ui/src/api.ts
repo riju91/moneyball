@@ -1,3 +1,5 @@
+import { authHeader, clearCredentials } from "./auth";
+import { API_ORIGIN, IS_NATIVE_APP, REQUEST_TIMEOUT_MS } from "./config";
 import type { Category, CategoryType, Summary, Expense, ExpensePage, ExpensePayload, ListFilters, Participant, PaymentMethod, PaymentMethodPayload, PaymentMethodType, Recurring, RecurringPayload, SeriesLength, Subcategory } from "./types";
 
 export class ApiError extends Error {
@@ -6,22 +8,40 @@ export class ApiError extends Error {
   }
 }
 
-const BASE = "/api/v1";
+const BASE = API_ORIGIN + "/api/v1";
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(BASE + path, {
-    ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
-  });
+async function request<T>(path: string, init?: RequestInit, creds?: string): Promise<T> {
+  const auth = creds ?? authHeader();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(BASE + path, {
+      ...init,
+      signal: ctrl.signal,
+      headers: { "Content-Type": "application/json", ...(auth ? { Authorization: auth } : {}), ...(init?.headers ?? {}) },
+    });
+  } catch (e) {
+    // network failure, CORS rejection or timeout: status 0 means "never got an answer"
+    throw new ApiError(0, (e as Error)?.name === "AbortError"
+      ? "The server took too long to respond. Please try again."
+      : "Cannot reach the server. Check your connection and try again.");
+  } finally {
+    clearTimeout(timer);
+  }
   if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => null);
   if (!res.ok) {
+    // a rejected session sends the app back to the sign-in screen (not for the sign-in attempt itself)
+    if (res.status === 401 && !creds && IS_NATIVE_APP) clearCredentials();
     throw new ApiError(res.status, body?.error?.message ?? res.statusText, body?.error?.fields ?? {});
   }
   return body as T;
 }
 
 export const api = {
+  /** Verifies credentials against a protected endpoint without storing them. */
+  checkCredentials: (header: string) => request<unknown>("/categories", undefined, header),
   listExpenses(f: ListFilters): Promise<ExpensePage> {
     const q = new URLSearchParams();
     (Object.entries(f) as [string, string | undefined][]).forEach(([k, v]) => v && q.set(k, v));

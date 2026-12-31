@@ -40,6 +40,20 @@ Required expense fields: `date`, `amount` (rupees), `categoryId`, `subcategoryId
 
 The UI is responsive: on phones the expense list becomes cards, the filters collapse and the nav scrolls sideways (see spec §20).
 
+## Android and iOS apps
+
+Capacitor shells around the React UI (`ui/android`, `ui/ios`). They are thin clients: no local storage or API, everything goes to your deployed backend. Sign-in details are kept in memory only, so you sign in on each launch.
+
+1. Deploy the backend first (below). The Render blueprint already allows the app origins (`MONEYBALL_SERVER_ALLOWEDORIGINS=capacitor://localhost,https://localhost`); on an existing service add that variable in the dashboard.
+2. Point the build at it: `cp ui/.env.mobile.example ui/.env.mobile` and set `VITE_API_BASE_URL=https://<your-app>.onrender.com`.
+3. Build and open the native project:
+```bash
+cd ui && npm install
+npm run mobile:android   # needs Android Studio (JDK + Android SDK); then Run, or Build > Generate Signed APK
+npm run mobile:ios       # needs Xcode; pick your team under Signing, then Run
+```
+After UI changes run `npm run mobile:sync`. iOS: a free Apple ID installs on your own iPhone (signing lasts 7 days); TestFlight or the App Store needs the paid developer account. Android: a signed APK can be installed directly, no Play Store account needed. Keep your signing keys and Apple credentials to yourself; they are not in this repo. Details: spec section 21.
+
 ## Deploy on Render or Fly.io (single container)
 
 The root `Dockerfile` builds the React UI and the Go API into **one image**: the API serves the UI itself (`MONEYBALL_SERVER_STATICDIR`), so there is one service, one domain and no CORS. It listens on `$PORT` (Render sets it) or `MONEYBALL_SERVER_PORT`. Migrations run on start.

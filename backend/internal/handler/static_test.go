@@ -126,3 +126,44 @@ func TestNoAuthConfiguredMeansOpen(t *testing.T) {
 		t.Errorf("half-configured auth: %d", rec.Code)
 	}
 }
+
+// The mobile apps call the API cross-origin with credentials: the preflight must pass
+// without them, and a 401 must still carry CORS headers so the app can read it and
+// show the sign-in screen instead of a generic network error.
+func TestMobileOriginsWithBasicAuth(t *testing.T) {
+	origins := []string{"capacitor://localhost", "https://localhost"}
+	r := NewRouter(Deps{Expenses: &fakeExpenses{}, Categories: fakeCats{}, AllowedOrigins: origins, AuthUser: "riju", AuthPassword: "pw"})
+	for _, o := range origins {
+		pre := httptest.NewRequest("OPTIONS", "/api/v1/categories", nil)
+		pre.Header.Set("Origin", o)
+		pre.Header.Set("Access-Control-Request-Method", "GET")
+		pre.Header.Set("Access-Control-Request-Headers", "authorization,content-type")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, pre)
+		if rec.Code != 204 || rec.Header().Get("Access-Control-Allow-Origin") != o || !strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "Authorization") {
+			t.Errorf("%s preflight: %d %v", o, rec.Code, rec.Header())
+		}
+		req := httptest.NewRequest("GET", "/api/v1/categories", nil)
+		req.Header.Set("Origin", o)
+		rec = httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != 401 || rec.Header().Get("Access-Control-Allow-Origin") != o {
+			t.Errorf("%s 401 must carry CORS headers: %d %v", o, rec.Code, rec.Header())
+		}
+		req.SetBasicAuth("riju", "pw")
+		rec = httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != 200 || rec.Header().Get("Access-Control-Allow-Origin") != o {
+			t.Errorf("%s authenticated: %d %v", o, rec.Code, rec.Header())
+		}
+	}
+	// an unlisted origin gets no CORS grant
+	req := httptest.NewRequest("GET", "/api/v1/categories", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	req.SetBasicAuth("riju", "pw")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("unlisted origin granted: %v", rec.Header())
+	}
+}

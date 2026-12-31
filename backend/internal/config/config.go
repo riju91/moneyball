@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -133,6 +134,15 @@ func applyEnv(c *Config) {
 	num("PORT", &c.Server.Port) // set by hosting platforms such as Render; MONEYBALL_SERVER_PORT wins
 	num("MONEYBALL_SERVER_PORT", &c.Server.Port)
 	str("MONEYBALL_SERVER_STATICDIR", &c.Server.StaticDir)
+	// comma-separated list, e.g. "capacitor://localhost,https://localhost" for the mobile apps
+	if v := os.Getenv("MONEYBALL_SERVER_ALLOWEDORIGINS"); v != "" {
+		c.Server.AllowedOrigins = nil
+		for _, o := range strings.Split(v, ",") {
+			if o = strings.TrimSpace(o); o != "" {
+				c.Server.AllowedOrigins = append(c.Server.AllowedOrigins, o)
+			}
+		}
+	}
 	str("MONEYBALL_AUTH_USERNAME", &c.Auth.Username)
 	str("MONEYBALL_AUTH_PASSWORD", &c.Auth.Password)
 	str("MONEYBALL_DATABASE_HOST", &c.Database.Host)

@@ -17,6 +17,8 @@ services:
       - { key: MONEYBALL_DATABASE_PASSWORD, sync: false }
       - { key: MONEYBALL_DATABASE_NAME, sync: false }
       - { key: MONEYBALL_DATABASE_SSLMODE, value: require }
+      # origins of the Android and iOS apps (the UI served by this service is same-origin and needs none)
+      - { key: MONEYBALL_SERVER_ALLOWEDORIGINS, value: "capacitor://localhost,https://localhost" }
       # the app has no user accounts: protect it with HTTP basic auth
       - { key: MONEYBALL_AUTH_USERNAME, sync: false }
       - { key: MONEYBALL_AUTH_PASSWORD, sync: false }

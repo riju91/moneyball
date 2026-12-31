@@ -256,3 +256,16 @@ button, a, select { touch-action: manipulation; -webkit-tap-highlight-color: tra
 }
 @media (min-width: 761px) { .by-label { display: none; } }
 @media (max-width: 760px) { .by-label { color: var(--muted); } }
+
+/* ---------- mobile app: sign-in and sign-out ---------- */
+.login { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px 16px;
+  padding-top: calc(24px + env(safe-area-inset-top)); padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+.login-card { width: 100%; max-width: 380px; padding: 28px 22px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
+.login-card h1 { margin: 0; font-size: 26px; background: linear-gradient(120deg, var(--p1), var(--p2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.login-card p { margin: 0; }
+.login-card label { text-align: left; }
+.login-card .alert { margin: 0; text-align: left; }
+.login-logo { font-size: 48px; transform: rotate(-8deg); }
+.nav-signout { background: none; border: 0; color: #fff; font: inherit; font-weight: 600; opacity: .85; padding: 8px 14px; border-radius: 999px; cursor: pointer; }
+.nav-signout:hover { opacity: 1; background: rgba(255,255,255,.18); }
+@media (max-width: 760px) { .nav-signout { flex: 0 0 auto; white-space: nowrap; margin-left: 0; } }

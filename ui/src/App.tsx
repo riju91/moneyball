@@ -5,6 +5,8 @@ import CategoriesPage from "./pages/CategoriesPage";
 import ParticipantsPage from "./pages/ParticipantsPage";
 import PaymentMethodsPage from "./pages/PaymentMethodsPage";
 import { ToastProvider } from "./components/Toast";
+import { clearCredentials } from "./auth";
+import { IS_NATIVE_APP } from "./config";
 
 export default function App() {
   // on phones "+ Add expense" floats bottom-right; it would cover the form buttons, so hide it there
@@ -19,6 +21,7 @@ export default function App() {
             <NavLink to="/categories">Categories</NavLink>
             <NavLink to="/payment-methods">Payment methods</NavLink>
             <NavLink to="/participants">Participants</NavLink>
+            {IS_NATIVE_APP && <button type="button" className="nav-signout" onClick={clearCredentials}>Sign out</button>}
             <NavLink to="/expenses/new" className="nav-cta">+ Add expense</NavLink>
           </nav>
         </div>

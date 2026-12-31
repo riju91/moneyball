@@ -76,3 +76,20 @@ func TestValidateRequiresDatabase(t *testing.T) {
 		t.Fatal("expected validation error")
 	}
 }
+
+func TestAllowedOriginsFromEnv(t *testing.T) {
+	c, err := Parse([]byte(sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(c.Server.AllowedOrigins)
+	t.Setenv("MONEYBALL_SERVER_ALLOWEDORIGINS", " capacitor://localhost, https://localhost ,,")
+	c, err = Parse([]byte(sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := c.Server.AllowedOrigins
+	if len(got) != 2 || got[0] != "capacitor://localhost" || got[1] != "https://localhost" {
+		t.Errorf("env should replace the file list (was %d entries): %v", before, got)
+	}
+}

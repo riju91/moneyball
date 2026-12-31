@@ -207,6 +207,10 @@ func TestCORS(t *testing.T) {
 	if rec.Code != 204 || rec.Header().Get("Access-Control-Allow-Origin") != "http://localhost:5173" {
 		t.Errorf("cors preflight failed: %d %v", rec.Code, rec.Header())
 	}
+	// mobile apps send Authorization, so the preflight must allow that header
+	if h := rec.Header().Get("Access-Control-Allow-Headers"); !strings.Contains(h, "Authorization") || !strings.Contains(h, "Content-Type") {
+		t.Errorf("preflight must allow Authorization: %q", h)
+	}
 	req.Header.Set("Origin", "http://evil.example")
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
