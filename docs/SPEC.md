@@ -231,3 +231,10 @@ Opening the expense list with no filters in the URL redirects to **the current m
 - **Optional basic auth:** when `MONEYBALL_AUTH_USERNAME` and `MONEYBALL_AUTH_PASSWORD` are both set, every route except `/healthz` and `/readyz` requires HTTP basic auth (constant-time comparison; 401 + `WWW-Authenticate`). Setting only one is a startup error. Without them the server logs a warning that it is open. Credentials come from the environment, not the config file.
 - **Secrets:** `.dockerignore` files keep `config.secret.yaml`, local and test configs out of every image; `render.yaml` and `fly.toml` contain no credentials.
 
+## 20. Mobile layout (v1.8)
+Breakpoints: tablet ≤ 900px, phone ≤ 760px. Desktop is unchanged.
+- **Phones:** 16px inputs (stops iOS zoom-on-focus), 44px touch targets, safe-area insets, `viewport-fit=cover`.
+- **Header:** brand on top, nav as a horizontally scrollable strip; *+ Add expense* becomes a floating button (hidden on form pages so it never covers Save/Cancel).
+- **Dashboard:** the three totals panels swipe sideways (scroll-snap); filters collapse behind a *Filters* button with a count of active filters (date range counts once); each expense is a card (date/amount, category/subcategory, payment method/payer, description) instead of a table row, empty optional fields hidden.
+- **Forms and manage pages:** single column, sticky primary action at the bottom, full-width stacked buttons; category and payment-method cards wrap their actions.
+

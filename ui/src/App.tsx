@@ -1,4 +1,4 @@
-import { Link, NavLink, Route, Routes } from "react-router-dom";
+import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import ExpenseList from "./pages/ExpenseList";
 import ExpenseFormPage from "./pages/ExpenseFormPage";
 import CategoriesPage from "./pages/CategoriesPage";
@@ -7,9 +7,11 @@ import PaymentMethodsPage from "./pages/PaymentMethodsPage";
 import { ToastProvider } from "./components/Toast";
 
 export default function App() {
+  // on phones "+ Add expense" floats bottom-right; it would cover the form buttons, so hide it there
+  const onFormPage = useLocation().pathname.startsWith("/expenses/");
   return (
     <ToastProvider>
-      <header className="app-header">
+      <header className={"app-header" + (onFormPage ? " no-fab" : "")}>
         <div className="container header-inner">
           <Link to="/" className="brand"><span className="logo">💰</span> Moneyball</Link>
           <nav>
