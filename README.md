@@ -1,5 +1,7 @@
 # Moneyball – personal expense tracker
 
+Demo Video: https://youtu.be/h_ach8X00IU
+
 Go + PostgreSQL backend, React (Vite + TypeScript) UI. See [docs/SPEC.md](docs/SPEC.md).
 
 ```
