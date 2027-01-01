@@ -78,16 +78,29 @@ type failPinger struct{}
 
 func (failPinger) Ping(context.Context) error { return context.DeadlineExceeded }
 
+// do sends a request as an administrator working in account 1, which can do everything.
 func do(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
+	return doAs(t, h, tokAdmin, method, path, body)
+}
+
+// doAs sends a request with the given session token (empty = not signed in).
+func doAs(t *testing.T, h http.Handler, token, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if token != "" {
+		req.AddCookie(&http.Cookie{Name: "mb_session", Value: token})
+	}
+	if method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions {
+		req.Header.Set(csrfHeader, csrfValue)
+	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
 }
 
 func newRouter(f *fakeExpenses) http.Handler {
-	return NewRouter(Deps{Expenses: f, Categories: fakeCats{}, Pinger: failPinger{}})
+	return NewRouter(Deps{Auth: testAuth(), Expenses: f, Categories: fakeCats{}, Pinger: failPinger{}})
 }
 
 func TestCreateExpense(t *testing.T) {
@@ -213,7 +226,7 @@ func TestReadyAndHealth(t *testing.T) {
 }
 
 func TestCORS(t *testing.T) {
-	r := NewRouter(Deps{Expenses: &fakeExpenses{}, Categories: fakeCats{}, AllowedOrigins: []string{"http://localhost:5173"}})
+	r := NewRouter(Deps{Auth: testAuth(), Expenses: &fakeExpenses{}, Categories: fakeCats{}, AllowedOrigins: []string{"http://localhost:5173"}})
 	req := httptest.NewRequest("OPTIONS", "/api/v1/expenses", nil)
 	req.Header.Set("Origin", "http://localhost:5173")
 	rec := httptest.NewRecorder()
@@ -221,9 +234,9 @@ func TestCORS(t *testing.T) {
 	if rec.Code != 204 || rec.Header().Get("Access-Control-Allow-Origin") != "http://localhost:5173" {
 		t.Errorf("cors preflight failed: %d %v", rec.Code, rec.Header())
 	}
-	// mobile apps send Authorization, so the preflight must allow that header
-	if h := rec.Header().Get("Access-Control-Allow-Headers"); !strings.Contains(h, "Authorization") || !strings.Contains(h, "Content-Type") {
-		t.Errorf("preflight must allow Authorization: %q", h)
+	// the UI sends the CSRF header on writes, so the preflight must allow it
+	if h := rec.Header().Get("Access-Control-Allow-Headers"); !strings.Contains(h, csrfHeader) || !strings.Contains(h, "Content-Type") {
+		t.Errorf("preflight must allow %s: %q", csrfHeader, h)
 	}
 	req.Header.Set("Origin", "http://evil.example")
 	rec = httptest.NewRecorder()
@@ -288,7 +301,7 @@ func TestCreateExpenseWithPaymentMethodAndPayer(t *testing.T) {
 
 func TestAnalyticsEndpoint(t *testing.T) {
 	fe := &fakeExpenses{}
-	r := NewRouter(Deps{Expenses: fe, Categories: fakeCats{}})
+	r := NewRouter(Deps{Auth: testAuth(), Expenses: fe, Categories: fakeCats{}})
 	rec := do(t, r, "GET", "/api/v1/analytics?categoryType=income&categoryId=2&dateFrom=2026-01-01&paidById=1&paymentMethodId=none", "")
 	if rec.Code != 200 {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)

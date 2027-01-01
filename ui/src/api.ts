@@ -1,25 +1,38 @@
-import { authHeader, clearCredentials } from "./auth";
-import { API_ORIGIN, IS_NATIVE_APP, REQUEST_TIMEOUT_MS } from "./config";
-import type { Analytics, Category, CategoryType, Summary, Expense, ExpensePage, ExpensePayload, ListFilters, Participant, PaymentMethod, PaymentMethodPayload, PaymentMethodType, Recurring, RecurringPayload, SeriesLength, Subcategory } from "./types";
+import { REQUEST_TIMEOUT_MS } from "./config";
+import type { Account, Analytics, Category, CategoryType, Summary, Expense, ExpensePage, ExpensePayload, ListFilters, Me, Participant, PaymentMethod, PaymentMethodPayload, PaymentMethodType, PersonInput, Recurring, RecurringPayload, SeriesLength, Subcategory } from "./types";
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string, public fields: Record<string, string> = {}) {
+  constructor(public status: number, message: string, public fields: Record<string, string> = {}, public code = "") {
     super(message);
   }
 }
 
-const BASE = API_ORIGIN + "/api/v1";
+const BASE = "/api/v1";
 
-/** Sends an authenticated request; network failures and timeouts become ApiError(0, ...). */
-async function send(path: string, init?: RequestInit, creds?: string): Promise<Response> {
-  const auth = creds ?? authHeader();
+/**
+ * The session gate registers these: a 401 means the login is gone (sign in again), and
+ * ACCOUNT_REQUIRED means an administrator has no account selected yet.
+ */
+let onUnauthorized: (() => void) | null = null;
+let onAccountRequired: (() => void) | null = null;
+export function setSessionHandlers(h: { unauthorized?: () => void; accountRequired?: () => void }) {
+  onUnauthorized = h.unauthorized ?? null;
+  onAccountRequired = h.accountRequired ?? null;
+}
+
+/**
+ * Sends a request with the session cookie. The X-Requested-With header is the CSRF guard the
+ * server requires on writes. Network failures and timeouts become ApiError(0, ...).
+ */
+async function send(path: string, init?: RequestInit): Promise<Response> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
   try {
     return await fetch(BASE + path, {
       ...init,
       signal: ctrl.signal,
-      headers: { "Content-Type": "application/json", ...(auth ? { Authorization: auth } : {}), ...(init?.headers ?? {}) },
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "moneyball", ...(init?.headers ?? {}) },
     });
   } catch (e) {
     // network failure, CORS rejection or timeout: status 0 means "never got an answer"
@@ -31,24 +44,36 @@ async function send(path: string, init?: RequestInit, creds?: string): Promise<R
   }
 }
 
-/** Turns a non-2xx response into an ApiError (and signs the mobile app out on 401). */
-async function fail(res: Response, creds?: string): Promise<never> {
+/** Turns a non-2xx response into an ApiError, and tells the session gate about 401 / ACCOUNT_REQUIRED. */
+async function fail(res: Response, quiet = false): Promise<never> {
   const body = await res.json().catch(() => null);
-  // a rejected session sends the app back to the sign-in screen (not for the sign-in attempt itself)
-  if (res.status === 401 && !creds && IS_NATIVE_APP) clearCredentials();
-  throw new ApiError(res.status, body?.error?.message ?? res.statusText, body?.error?.fields ?? {});
+  const code: string = body?.error?.code ?? "";
+  if (!quiet) {
+    if (res.status === 401) onUnauthorized?.();
+    else if (code === "ACCOUNT_REQUIRED") onAccountRequired?.();
+  }
+  throw new ApiError(res.status, body?.error?.message ?? res.statusText, body?.error?.fields ?? {}, code);
 }
 
-async function request<T>(path: string, init?: RequestInit, creds?: string): Promise<T> {
-  const res = await send(path, init, creds);
+async function request<T>(path: string, init?: RequestInit, quiet = false): Promise<T> {
+  const res = await send(path, init);
   if (res.status === 204) return undefined as T;
-  if (!res.ok) return fail(res, creds);
+  if (!res.ok) return fail(res, quiet);
   return (await res.json().catch(() => null)) as T;
 }
 
 export const api = {
-  /** Verifies credentials against a protected endpoint without storing them. */
-  checkCredentials: (header: string) => request<unknown>("/categories", undefined, header),
+  /** Who is signed in. A 401 here just means "not signed in", so it does not trigger the handlers. */
+  me: () => request<Me>("/auth/me", undefined, true),
+  logout: () => request<void>("/auth/logout", { method: "POST" }, true),
+  /** Administrators choose the account they work in. */
+  selectAccount: (accountId: number) => request<void>("/auth/account", { method: "POST", body: JSON.stringify({ accountId }) }),
+  accounts: () => request<Account[]>("/accounts"),
+  createAccount: (name: string) => request<Account>("/accounts", { method: "POST", body: JSON.stringify({ name }) }),
+  updateAccount: (id: number, name: string) => request<Account>(`/accounts/${id}`, { method: "PUT", body: JSON.stringify({ name }) }),
+  /** Deletes the account and everything in it; the exact name must be repeated as confirmation. */
+  deleteAccount: (id: number, confirmName: string) =>
+    request<void>(`/accounts/${id}?confirmName=${encodeURIComponent(confirmName)}`, { method: "DELETE" }),
   listExpenses(f: ListFilters): Promise<ExpensePage> {
     const q = new URLSearchParams();
     (Object.entries(f) as [string, string | undefined][]).forEach(([k, v]) => v && q.set(k, v));
@@ -104,9 +129,9 @@ export const api = {
     request<PaymentMethod>(`/payment-methods/${id}`, { method: "PUT", body: JSON.stringify(p) }),
   deletePaymentMethod: (id: number) => request<void>(`/payment-methods/${id}`, { method: "DELETE" }),
   participants: () => request<Participant[]>("/participants"),
-  createParticipant: (name: string) =>
-    request<Participant>("/participants", { method: "POST", body: JSON.stringify({ name }) }),
-  updateParticipant: (id: number, name: string) =>
-    request<Participant>(`/participants/${id}`, { method: "PUT", body: JSON.stringify({ name }) }),
+  createParticipant: (p: PersonInput) =>
+    request<Participant>("/participants", { method: "POST", body: JSON.stringify(p) }),
+  updateParticipant: (id: number, p: PersonInput) =>
+    request<Participant>(`/participants/${id}`, { method: "PUT", body: JSON.stringify(p) }),
   deleteParticipant: (id: number) => request<void>(`/participants/${id}`, { method: "DELETE" }),
 };

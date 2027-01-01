@@ -281,7 +281,8 @@ func toRecurringResponse(r *domain.RecurringExpense) recurringResponse {
 // ---- participants and payment methods ----
 
 type participantRequest struct {
-	Name string `json:"name"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
 }
 
 type paymentMethodRequest struct {

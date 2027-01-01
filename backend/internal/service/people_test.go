@@ -60,6 +60,7 @@ type fakePeopleRepo struct {
 	byID    map[int64]string
 	created string
 	updated string
+	in      domain.ParticipantInput // the last create/update payload
 	err     error
 }
 
@@ -78,13 +79,13 @@ func (f *fakePeopleRepo) Get(_ context.Context, id int64) (*domain.Participant, 
 	}
 	return &domain.Participant{ID: id, Name: n}, nil
 }
-func (f *fakePeopleRepo) Create(_ context.Context, n string) (*domain.Participant, error) {
-	f.created = n
-	return &domain.Participant{ID: 9, Name: n}, f.err
+func (f *fakePeopleRepo) Create(_ context.Context, in domain.ParticipantInput) (*domain.Participant, error) {
+	f.created, f.in = in.Name, in
+	return &domain.Participant{ID: 9, Name: in.Name, Email: in.Email}, f.err
 }
-func (f *fakePeopleRepo) Update(_ context.Context, id int64, n string) (*domain.Participant, error) {
-	f.updated = n
-	return &domain.Participant{ID: id, Name: n}, f.err
+func (f *fakePeopleRepo) Update(_ context.Context, id int64, in domain.ParticipantInput) (*domain.Participant, error) {
+	f.updated, f.in = in.Name, in
+	return &domain.Participant{ID: id, Name: in.Name, Email: in.Email}, f.err
 }
 func (f *fakePeopleRepo) Delete(context.Context, int64) error { return f.err }
 
@@ -145,25 +146,59 @@ func TestParticipantService(t *testing.T) {
 	svc := NewParticipantService(repo)
 	ctx := context.Background()
 
-	if _, err := svc.Create(ctx, "  Sam  "); err != nil || repo.created != "Sam" {
+	if _, err := svc.Create(ctx, domain.ParticipantInput{Name: "  Sam  "}); err != nil || repo.created != "Sam" {
 		t.Fatalf("name should be trimmed: %q, %v", repo.created, err)
 	}
 	for _, bad := range []string{"", "   ", strings.Repeat("x", MaxNameLen+1)} {
-		if _, err := svc.Create(ctx, bad); err == nil {
+		if _, err := svc.Create(ctx, domain.ParticipantInput{Name: bad}); err == nil {
 			t.Errorf("name %q should be rejected", bad)
 		} else if _, ok := fields(t, err)["name"]; !ok {
 			t.Errorf("want name error, got %v", err)
 		}
-		if _, err := svc.Update(ctx, 1, bad); err == nil {
+		if _, err := svc.Update(ctx, 1, domain.ParticipantInput{Name: bad}); err == nil {
 			t.Errorf("update with %q should be rejected", bad)
 		}
 	}
-	if _, err := svc.Update(ctx, 1, "Riju S"); err != nil || repo.updated != "Riju S" {
+	if _, err := svc.Update(ctx, 1, domain.ParticipantInput{Name: "Riju S"}); err != nil || repo.updated != "Riju S" {
 		t.Fatalf("update: %v", err)
 	}
 	repo.err = &domain.ConflictError{Msg: "in use"}
 	if err := svc.Delete(ctx, 1); !errors.Is(err, domain.ErrConflict) {
 		t.Errorf("conflict should propagate, got %v", err)
+	}
+}
+
+func TestParticipantEmail(t *testing.T) {
+	ctx := context.Background()
+	repo := newPeople()
+	svc := NewParticipantService(repo)
+
+	// stored lower-case and trimmed; optional
+	for in, want := range map[string]string{
+		"Sam@Example.COM":     "sam@example.com",
+		"  sam@gmail.com ":    "sam@gmail.com",
+		"first.last+tag@x.io": "first.last+tag@x.io",
+		"":                    "",
+		"   ":                 "",
+	} {
+		if _, err := svc.Create(ctx, domain.ParticipantInput{Name: "Sam", Email: in}); err != nil || repo.in.Email != want {
+			t.Errorf("email %q: stored %q (want %q), err %v", in, repo.in.Email, want, err)
+		}
+		if _, err := svc.Update(ctx, 1, domain.ParticipantInput{Name: "Sam", Email: in}); err != nil || repo.in.Email != want {
+			t.Errorf("update email %q: stored %q (want %q), err %v", in, repo.in.Email, want, err)
+		}
+	}
+	for _, bad := range []string{"sam", "sam@", "@example.com", "Sam <sam@example.com>", "a b@example.com",
+		"sam@example.com, other@example.com", "<sam@example.com>", strings.Repeat("x", 250) + "@example.com"} {
+		_, err := svc.Create(ctx, domain.ParticipantInput{Name: "Sam", Email: bad})
+		if _, ok := fields(t, err)["email"]; !ok {
+			t.Errorf("email %q should be rejected, got %v", bad, err)
+		}
+	}
+	// name and email problems are reported together
+	_, err := svc.Create(ctx, domain.ParticipantInput{Name: "", Email: "nope"})
+	if f := fields(t, err); f["name"] == "" || f["email"] == "" {
+		t.Errorf("both fields should be reported: %v", f)
 	}
 }
 

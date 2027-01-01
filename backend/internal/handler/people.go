@@ -2,6 +2,8 @@ package handler
 
 import (
 	"net/http"
+
+	"moneyball/backend/internal/domain"
 )
 
 // ---- participants ----
@@ -33,7 +35,7 @@ func (h *Handler) createParticipant(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	p, err := h.Participants.Create(r.Context(), req.Name)
+	p, err := h.Participants.Create(r.Context(), domain.ParticipantInput{Name: req.Name, Email: req.Email})
 	if err != nil {
 		writeError(w, h.Logger, err)
 		return
@@ -50,7 +52,7 @@ func (h *Handler) updateParticipant(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	p, err := h.Participants.Update(r.Context(), id, req.Name)
+	p, err := h.Participants.Update(r.Context(), id, domain.ParticipantInput{Name: req.Name, Email: req.Email})
 	if err != nil {
 		writeError(w, h.Logger, err)
 		return

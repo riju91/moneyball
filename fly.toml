@@ -2,7 +2,9 @@
 #   fly launch --no-deploy --copy-config      # accept or change the app name below
 #   fly secrets set MONEYBALL_DATABASE_HOST=... MONEYBALL_DATABASE_PORT=... \
 #       MONEYBALL_DATABASE_USER=... MONEYBALL_DATABASE_PASSWORD=... MONEYBALL_DATABASE_NAME=... \
-#       MONEYBALL_AUTH_USERNAME=... MONEYBALL_AUTH_PASSWORD=...
+#       MONEYBALL_AUTH_GOOGLE_CLIENTID=... MONEYBALL_AUTH_GOOGLE_CLIENTSECRET=... \
+#       MONEYBALL_AUTH_GOOGLE_REDIRECTURL=https://<app>.fly.dev/api/v1/auth/google/callback \
+#       MONEYBALL_AUTH_ADMINEMAILS=you@gmail.com
 #   fly deploy
 app = "moneyball"          # app names are global on Fly: change it if taken
 primary_region = "sin"     # pick the region closest to your Aiven database
@@ -13,7 +15,6 @@ primary_region = "sin"     # pick the region closest to your Aiven database
 [env]
   MONEYBALL_SERVER_PORT = "8080"
   MONEYBALL_DATABASE_SSLMODE = "require"
-  MONEYBALL_SERVER_ALLOWEDORIGINS = "capacitor://localhost,https://localhost"  # Android and iOS apps
 
 [http_service]
   internal_port = 8080

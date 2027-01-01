@@ -32,6 +32,10 @@ func writeError(w http.ResponseWriter, log *slog.Logger, err error) {
 	switch {
 	case errors.As(err, &ve):
 		writeJSON(w, http.StatusBadRequest, errorBody{errorDetail{"VALIDATION_ERROR", "validation failed", ve.Fields}})
+	case errors.Is(err, domain.ErrNoAccount):
+		writeJSON(w, http.StatusConflict, errorBody{errorDetail{Code: "ACCOUNT_REQUIRED", Message: "select an account to work in first"}})
+	case errors.Is(err, domain.ErrForbidden):
+		writeJSON(w, http.StatusForbidden, errorBody{errorDetail{Code: "FORBIDDEN", Message: "you are not allowed to do this"}})
 	case errors.Is(err, domain.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, errorBody{errorDetail{Code: "NOT_FOUND", Message: "resource not found"}})
 	case errors.Is(err, domain.ErrConflict):

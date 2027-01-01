@@ -5,6 +5,5 @@ dist/
 backend/bin/
 backend/config/config.secret.yaml
 
-# mobile build config (address of the deployed API)
-ui/.env.mobile
-ui/.env.mobile.local
+# personal local settings for the Makefile (e.g. ADMIN_EMAIL)
+.env.local

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { Signed } from "../test/user";
 import { api } from "../api";
 import { monthStartISO, todayISO } from "../format";
 import type { Analytics } from "../types";
@@ -33,7 +34,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 function Where() { const l = useLocation(); return <output data-testid="where">{l.pathname + l.search}</output>; }
-const renderAt = (path: string) => render(<MemoryRouter initialEntries={[path]}><App /><Where /></MemoryRouter>);
+const renderAt = (path: string) => render(<MemoryRouter initialEntries={[path]}><Signed><App /></Signed><Where /></MemoryRouter>);
 
 describe("analytics page", () => {
   it("defaults to the current month like the expense list", async () => {

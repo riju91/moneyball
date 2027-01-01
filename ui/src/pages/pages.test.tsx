@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { Signed } from "../test/user";
 import { api } from "../api";
 import type { ExpensePage } from "../types";
 import { methods, people } from "../testdata";
@@ -21,7 +22,7 @@ const page: ExpensePage = {
 };
 
 function renderApp(path = "/") {
-  return render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>);
+  return render(<MemoryRouter initialEntries={[path]}><Signed><App /></Signed></MemoryRouter>);
 }
 
 beforeEach(() => {
@@ -180,7 +181,7 @@ describe("expense form", () => {
     const create = vi.spyOn(api, "createExpense").mockResolvedValue(page.items[0]);
     render(
       <MemoryRouter initialEntries={["/expenses/new"]}>
-        <Routes><Route path="*" element={<App />} /></Routes>
+        <Routes><Route path="*" element={<Signed><App /></Signed>} /></Routes>
       </MemoryRouter>,
     );
     await screen.findByRole("heading", { name: "Add expense" });

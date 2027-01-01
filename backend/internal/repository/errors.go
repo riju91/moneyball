@@ -2,6 +2,7 @@
 package repository
 
 import (
+	"context"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
@@ -35,4 +36,23 @@ func conflictMsg(err error, msg string) error {
 	} else {
 		return mapped
 	}
+}
+
+// accountOf returns the account the request is scoped to. Every data query calls it, so a
+// request without an account context can never read or write anything.
+func accountOf(ctx context.Context) (int64, error) {
+	id, ok := domain.AccountID(ctx)
+	if !ok {
+		return 0, domain.ErrNoAccount
+	}
+	return id, nil
+}
+
+// pgErrConstraint returns the name of the violated constraint or index, or "".
+func pgErrConstraint(err error) string {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.ConstraintName
+	}
+	return ""
 }

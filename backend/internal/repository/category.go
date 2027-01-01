@@ -15,7 +15,11 @@ func NewCategoryRepo(pool *pgxpool.Pool) *CategoryRepo { return &CategoryRepo{po
 var _ domain.CategoryRepository = (*CategoryRepo)(nil)
 
 func (r *CategoryRepo) List(ctx context.Context) ([]domain.Category, error) {
-	rows, err := r.pool.Query(ctx, `SELECT id, name, color, type FROM categories ORDER BY name`)
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.pool.Query(ctx, `SELECT id, name, color, type FROM categories WHERE account_id=$1 ORDER BY name`, acct)
 	if err != nil {
 		return nil, err
 	}
@@ -33,7 +37,7 @@ func (r *CategoryRepo) List(ctx context.Context) ([]domain.Category, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	srows, err := r.pool.Query(ctx, `SELECT id, category_id, name FROM subcategories ORDER BY name`)
+	srows, err := r.pool.Query(ctx, `SELECT id, category_id, name FROM subcategories WHERE account_id=$1 ORDER BY name`, acct)
 	if err != nil {
 		return nil, err
 	}
@@ -51,12 +55,16 @@ func (r *CategoryRepo) List(ctx context.Context) ([]domain.Category, error) {
 }
 
 func (r *CategoryRepo) GetCategory(ctx context.Context, id int64) (*domain.Category, error) {
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
 	c := domain.Category{Subcategories: []domain.Subcategory{}}
-	if err := r.pool.QueryRow(ctx, `SELECT id, name, color, type FROM categories WHERE id=$1`, id).
+	if err := r.pool.QueryRow(ctx, `SELECT id, name, color, type FROM categories WHERE id=$1 AND account_id=$2`, id, acct).
 		Scan(&c.ID, &c.Name, &c.Color, &c.Type); err != nil {
 		return nil, mapErr(err)
 	}
-	rows, err := r.pool.Query(ctx, `SELECT id, category_id, name FROM subcategories WHERE category_id=$1 ORDER BY name`, id)
+	rows, err := r.pool.Query(ctx, `SELECT id, category_id, name FROM subcategories WHERE category_id=$1 AND account_id=$2 ORDER BY name`, id, acct)
 	if err != nil {
 		return nil, err
 	}
@@ -72,15 +80,24 @@ func (r *CategoryRepo) GetCategory(ctx context.Context, id int64) (*domain.Categ
 }
 
 func (r *CategoryRepo) CreateCategory(ctx context.Context, name, color, typ string) (*domain.Category, error) {
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var id int64
-	if err := r.pool.QueryRow(ctx, `INSERT INTO categories (name, color, type) VALUES ($1,$2,$3) RETURNING id`, name, color, typ).Scan(&id); err != nil {
+	if err := r.pool.QueryRow(ctx, `INSERT INTO categories (account_id, name, color, type) VALUES ($1,$2,$3,$4) RETURNING id`,
+		acct, name, color, typ).Scan(&id); err != nil {
 		return nil, mapErr(err)
 	}
 	return r.GetCategory(ctx, id)
 }
 
 func (r *CategoryRepo) UpdateCategory(ctx context.Context, id int64, name, color, typ string) (*domain.Category, error) {
-	tag, err := r.pool.Exec(ctx, `UPDATE categories SET name=$2, color=$3, type=$4 WHERE id=$1`, id, name, color, typ)
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tag, err := r.pool.Exec(ctx, `UPDATE categories SET name=$3, color=$4, type=$5 WHERE id=$1 AND account_id=$2`, id, acct, name, color, typ)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -91,7 +108,11 @@ func (r *CategoryRepo) UpdateCategory(ctx context.Context, id int64, name, color
 }
 
 func (r *CategoryRepo) DeleteCategory(ctx context.Context, id int64) error {
-	tag, err := r.pool.Exec(ctx, `DELETE FROM categories WHERE id=$1`, id)
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := r.pool.Exec(ctx, `DELETE FROM categories WHERE id=$1 AND account_id=$2`, id, acct)
 	if err != nil {
 		return mapErr(err) // FK violation (has subcategories/expenses) -> conflict
 	}
@@ -102,10 +123,17 @@ func (r *CategoryRepo) DeleteCategory(ctx context.Context, id int64) error {
 }
 
 func (r *CategoryRepo) CreateSubcategory(ctx context.Context, categoryID int64, name string) (*domain.Subcategory, error) {
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
 	s := domain.Subcategory{}
-	err := r.pool.QueryRow(ctx,
-		`INSERT INTO subcategories (category_id, name) VALUES ($1,$2) RETURNING id, category_id, name`,
-		categoryID, name).Scan(&s.ID, &s.CategoryID, &s.Name)
+	// the SELECT finds the category only inside this account: a foreign category id is "not found"
+	err = r.pool.QueryRow(ctx,
+		`INSERT INTO subcategories (category_id, account_id, name)
+		 SELECT id, account_id, $3 FROM categories WHERE id=$1 AND account_id=$2
+		 RETURNING id, category_id, name`,
+		categoryID, acct, name).Scan(&s.ID, &s.CategoryID, &s.Name)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -113,10 +141,14 @@ func (r *CategoryRepo) CreateSubcategory(ctx context.Context, categoryID int64, 
 }
 
 func (r *CategoryRepo) UpdateSubcategory(ctx context.Context, id int64, name string) (*domain.Subcategory, error) {
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
 	s := domain.Subcategory{}
-	err := r.pool.QueryRow(ctx,
-		`UPDATE subcategories SET name=$2 WHERE id=$1 RETURNING id, category_id, name`,
-		id, name).Scan(&s.ID, &s.CategoryID, &s.Name)
+	err = r.pool.QueryRow(ctx,
+		`UPDATE subcategories SET name=$3 WHERE id=$1 AND account_id=$2 RETURNING id, category_id, name`,
+		id, acct, name).Scan(&s.ID, &s.CategoryID, &s.Name)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -124,7 +156,11 @@ func (r *CategoryRepo) UpdateSubcategory(ctx context.Context, id int64, name str
 }
 
 func (r *CategoryRepo) DeleteSubcategory(ctx context.Context, id int64) error {
-	tag, err := r.pool.Exec(ctx, `DELETE FROM subcategories WHERE id=$1`, id)
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := r.pool.Exec(ctx, `DELETE FROM subcategories WHERE id=$1 AND account_id=$2`, id, acct)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -135,22 +171,34 @@ func (r *CategoryRepo) DeleteSubcategory(ctx context.Context, id int64) error {
 }
 
 func (r *CategoryRepo) SubcategoryBelongs(ctx context.Context, subcategoryID, categoryID int64) (bool, error) {
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return false, err
+	}
 	var ok bool
-	err := r.pool.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM subcategories WHERE id=$1 AND category_id=$2)`,
-		subcategoryID, categoryID).Scan(&ok)
+	err = r.pool.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM subcategories WHERE id=$1 AND category_id=$2 AND account_id=$3)`,
+		subcategoryID, categoryID, acct).Scan(&ok)
 	return ok, err
 }
 
 func (r *CategoryRepo) CategoryExists(ctx context.Context, id int64) (bool, error) {
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return false, err
+	}
 	var ok bool
-	err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM categories WHERE id=$1)`, id).Scan(&ok)
+	err = r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM categories WHERE id=$1 AND account_id=$2)`, id, acct).Scan(&ok)
 	return ok, err
 }
 
 func (r *CategoryRepo) CategoryHasEntries(ctx context.Context, id int64) (bool, error) {
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return false, err
+	}
 	var ok bool
-	err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM expenses WHERE category_id=$1)
-	    OR EXISTS(SELECT 1 FROM recurring_expenses WHERE category_id=$1)`, id).Scan(&ok)
+	err = r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM expenses WHERE category_id=$1 AND account_id=$2)
+	    OR EXISTS(SELECT 1 FROM recurring_expenses WHERE category_id=$1 AND account_id=$2)`, id, acct).Scan(&ok)
 	return ok, err
 }

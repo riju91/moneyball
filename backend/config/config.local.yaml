@@ -14,3 +14,14 @@ database:
   maxConns: 10
 log:
   level: debug
+auth:
+  # Sign-in goes to the local development identity provider (`go run ./cmd/devoidc`, port 9099),
+  # so no Google account is needed while developing. Use your own email below (or set
+  # MONEYBALL_AUTH_ADMINEMAILS) to be an administrator; keep real addresses out of git.
+  google:
+    issuer: http://127.0.0.1:9099
+    clientId: dev-client
+    clientSecret: dev-secret
+    redirectUrl: http://localhost:5173/api/v1/auth/google/callback
+  adminEmails: ["admin@example.com"]
+  cookieSecure: false

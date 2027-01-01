@@ -52,8 +52,10 @@ func PaymentMethodLabel(typ, nickname, bank, last4 string) string {
 
 // Participant is a person who can pay for expenses or own a payment method.
 type Participant struct {
-	ID        int64     `json:"id"`
-	Name      string    `json:"name"`
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	// Email is the Google account the participant signs in with ("" = not linked yet).
+	Email     string    `json:"email"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
@@ -89,13 +91,20 @@ type PaymentMethodInput struct {
 	IsActive    bool
 }
 
+// ParticipantInput is the validated payload for create/update. Email is lower-case, or "".
+type ParticipantInput struct {
+	Name  string
+	Email string
+}
+
 // ParticipantRepository persists participants.
 type ParticipantRepository interface {
 	List(ctx context.Context) ([]Participant, error)
 	Get(ctx context.Context, id int64) (*Participant, error)
-	Create(ctx context.Context, name string) (*Participant, error)
-	Update(ctx context.Context, id int64, name string) (*Participant, error)
+	Create(ctx context.Context, in ParticipantInput) (*Participant, error)
+	Update(ctx context.Context, id int64, in ParticipantInput) (*Participant, error)
 	// Delete fails with a ConflictError while the participant owns payment methods or paid expenses.
+	// It also ends the participant's login sessions.
 	Delete(ctx context.Context, id int64) error
 }
 
@@ -103,8 +112,8 @@ type ParticipantRepository interface {
 type ParticipantService interface {
 	List(ctx context.Context) ([]Participant, error)
 	Get(ctx context.Context, id int64) (*Participant, error)
-	Create(ctx context.Context, name string) (*Participant, error)
-	Update(ctx context.Context, id int64, name string) (*Participant, error)
+	Create(ctx context.Context, in ParticipantInput) (*Participant, error)
+	Update(ctx context.Context, id int64, in ParticipantInput) (*Participant, error)
 	Delete(ctx context.Context, id int64) error
 }
 

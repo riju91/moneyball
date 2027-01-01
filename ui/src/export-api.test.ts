@@ -1,20 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "./api";
-import { clearCredentials, setCredentials } from "./auth";
 import { saveFile } from "./download";
 import { exportFilename } from "./format";
 
-afterEach(() => { clearCredentials(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("api.exportExpenses", () => {
-  it("requests the export endpoint with the filters but without the page, sending credentials", async () => {
+  it("requests the export endpoint with the filters but without the page, as the signed-in session", async () => {
     const f = vi.fn().mockResolvedValue(new Response("\uFEFFID\n", { status: 200, headers: { "Content-Type": "text/csv" } }));
     vi.stubGlobal("fetch", f);
-    setCredentials("riju", "pw");
     const blob = await api.exportExpenses({ categoryType: "INCOME", dateFrom: "2026-01-01", paidById: "", page: "3" });
     const [url, init] = f.mock.calls[0];
     expect(url).toBe("/api/v1/expenses/export?categoryType=INCOME&dateFrom=2026-01-01");
-    expect(init.headers.Authorization).toMatch(/^Basic /);
+    expect(init.headers.Authorization).toBeUndefined();
+    expect(init.credentials).toBe("same-origin");
+    expect(init.headers["X-Requested-With"]).toBe("moneyball");
     expect(init.headers.Accept).toBe("text/csv");
     expect(blob).toBeInstanceOf(Blob);
     expect(blob.size).toBeGreaterThan(0);

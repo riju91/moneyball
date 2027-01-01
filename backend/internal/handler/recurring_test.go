@@ -43,7 +43,7 @@ func (f *fakeRecurring) Update(_ context.Context, id int64, u domain.RecurringUp
 func (f *fakeRecurring) Delete(context.Context, int64) error { return f.err }
 
 func recRouter(f *fakeRecurring) http.Handler {
-	return NewRouter(Deps{Expenses: &fakeExpenses{}, Categories: fakeCats{}, Recurring: f})
+	return NewRouter(Deps{Auth: testAuth(), Expenses: &fakeExpenses{}, Categories: fakeCats{}, Recurring: f})
 }
 
 func TestCreateRecurring(t *testing.T) {

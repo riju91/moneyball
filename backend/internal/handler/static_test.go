@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func staticRouter(t *testing.T, user, pass string) http.Handler {
+func staticRouter(t *testing.T) http.Handler {
 	t.Helper()
 	dir := t.TempDir()
 	must := func(err error) {
@@ -21,11 +21,11 @@ func staticRouter(t *testing.T, user, pass string) http.Handler {
 	must(os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>app shell</html>"), 0o644))
 	must(os.WriteFile(filepath.Join(dir, "assets", "app-abc123.js"), []byte("console.log(1)"), 0o644))
 	must(os.WriteFile(filepath.Join(dir, "favicon.svg"), []byte("<svg/>"), 0o644))
-	return NewRouter(Deps{Expenses: &fakeExpenses{}, Categories: fakeCats{}, StaticDir: dir, AuthUser: user, AuthPassword: pass})
+	return NewRouter(Deps{Auth: testAuth(), Expenses: &fakeExpenses{}, Categories: fakeCats{}, StaticDir: dir})
 }
 
 func TestStaticServesFilesAndSPAFallback(t *testing.T) {
-	r := staticRouter(t, "", "")
+	r := staticRouter(t)
 
 	rec := do(t, r, "GET", "/", "")
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "app shell") {
@@ -53,7 +53,7 @@ func TestStaticServesFilesAndSPAFallback(t *testing.T) {
 }
 
 func TestStaticDoesNotShadowAPIOrProbes(t *testing.T) {
-	r := staticRouter(t, "", "")
+	r := staticRouter(t)
 	if rec := do(t, r, "GET", "/api/v1/categories", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), "Food") {
 		t.Errorf("api: %d %s", rec.Code, rec.Body)
 	}
@@ -77,92 +77,52 @@ func TestWithoutStaticDirUnknownPathsAre404(t *testing.T) {
 	}
 }
 
-func TestBasicAuth(t *testing.T) {
-	r := staticRouter(t, "riju", "s3cret")
-	get := func(path, user, pass string, withAuth bool) *httptest.ResponseRecorder {
-		req := httptest.NewRequest("GET", path, nil)
-		if withAuth {
-			req.SetBasicAuth(user, pass)
-		}
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
-		return rec
-	}
-	// the UI, the API and unknown paths all require credentials
-	for _, p := range []string{"/", "/expenses/new", "/assets/app-abc123.js", "/api/v1/categories", "/api/v1/expenses"} {
-		rec := get(p, "", "", false)
-		if rec.Code != 401 || !strings.HasPrefix(rec.Header().Get("WWW-Authenticate"), "Basic") {
-			t.Errorf("%s without credentials: %d", p, rec.Code)
+func TestShellIsPublicButTheAPIIsNot(t *testing.T) {
+	r := staticRouter(t)
+	// the app shell and its assets carry no data, so they load before sign-in
+	for _, p := range []string{"/", "/expenses/new", "/assets/app-abc123.js"} {
+		if rec := doAs(t, r, "", "GET", p, ""); rec.Code != 200 {
+			t.Errorf("%s should load without signing in: %d", p, rec.Code)
 		}
 	}
-	for _, c := range [][2]string{{"riju", "wrong"}, {"other", "s3cret"}, {"", ""}, {"riju", "s3cret "}} {
-		if rec := get("/api/v1/categories", c[0], c[1], true); rec.Code != 401 {
-			t.Errorf("credentials %v accepted: %d", c, rec.Code)
+	// every API route refuses anonymous requests
+	for _, p := range []string{"/api/v1/categories", "/api/v1/expenses", "/api/v1/summary", "/api/v1/analytics",
+		"/api/v1/participants", "/api/v1/payment-methods", "/api/v1/accounts", "/api/v1/expenses/export"} {
+		if rec := doAs(t, r, "", "GET", p, ""); rec.Code != 401 {
+			t.Errorf("%s without a session: %d", p, rec.Code)
 		}
-	}
-	if rec := get("/api/v1/categories", "riju", "s3cret", true); rec.Code != 200 {
-		t.Errorf("valid credentials: %d", rec.Code)
-	}
-	if rec := get("/expenses/new", "riju", "s3cret", true); rec.Code != 200 || !strings.Contains(rec.Body.String(), "app shell") {
-		t.Errorf("shell with credentials: %d", rec.Code)
 	}
 	// probes stay open so the platform can health-check
-	if rec := get("/healthz", "", "", false); rec.Code != 200 {
+	if rec := doAs(t, r, "", "GET", "/healthz", ""); rec.Code != 200 {
 		t.Errorf("healthz must be open: %d", rec.Code)
 	}
-	if rec := get("/readyz", "", "", false); rec.Code == 401 {
+	if rec := doAs(t, r, "", "GET", "/readyz", ""); rec.Code == 401 {
 		t.Errorf("readyz must be open")
 	}
 }
 
-func TestNoAuthConfiguredMeansOpen(t *testing.T) {
-	r := staticRouter(t, "", "")
-	if rec := do(t, r, "GET", "/api/v1/categories", ""); rec.Code != 200 {
-		t.Errorf("open by default: %d", rec.Code)
-	}
-	// a half-configured pair does not enable auth (config validation rejects it earlier)
-	half := NewRouter(Deps{Expenses: &fakeExpenses{}, Categories: fakeCats{}, AuthUser: "riju"})
-	if rec := do(t, half, "GET", "/api/v1/categories", ""); rec.Code != 200 {
-		t.Errorf("half-configured auth: %d", rec.Code)
-	}
-}
-
-// The mobile apps call the API cross-origin with credentials: the preflight must pass
-// without them, and a 401 must still carry CORS headers so the app can read it and
-// show the sign-in screen instead of a generic network error.
-func TestMobileOriginsWithBasicAuth(t *testing.T) {
-	origins := []string{"capacitor://localhost", "https://localhost"}
-	r := NewRouter(Deps{Expenses: &fakeExpenses{}, Categories: fakeCats{}, AllowedOrigins: origins, AuthUser: "riju", AuthPassword: "pw"})
-	for _, o := range origins {
-		pre := httptest.NewRequest("OPTIONS", "/api/v1/categories", nil)
-		pre.Header.Set("Origin", o)
-		pre.Header.Set("Access-Control-Request-Method", "GET")
-		pre.Header.Set("Access-Control-Request-Headers", "authorization,content-type")
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, pre)
-		if rec.Code != 204 || rec.Header().Get("Access-Control-Allow-Origin") != o || !strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "Authorization") {
-			t.Errorf("%s preflight: %d %v", o, rec.Code, rec.Header())
-		}
-		req := httptest.NewRequest("GET", "/api/v1/categories", nil)
-		req.Header.Set("Origin", o)
-		rec = httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
-		if rec.Code != 401 || rec.Header().Get("Access-Control-Allow-Origin") != o {
-			t.Errorf("%s 401 must carry CORS headers: %d %v", o, rec.Code, rec.Header())
-		}
-		req.SetBasicAuth("riju", "pw")
-		rec = httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
-		if rec.Code != 200 || rec.Header().Get("Access-Control-Allow-Origin") != o {
-			t.Errorf("%s authenticated: %d %v", o, rec.Code, rec.Header())
-		}
-	}
-	// an unlisted origin gets no CORS grant
-	req := httptest.NewRequest("GET", "/api/v1/categories", nil)
-	req.Header.Set("Origin", "https://evil.example")
-	req.SetBasicAuth("riju", "pw")
+// Cookie auth never needs cross-origin requests: the API grants CORS only to listed origins,
+// never lets them send credentials, and only preflights the headers the app uses.
+func TestCORSNeverAllowsCredentials(t *testing.T) {
+	r := NewRouter(Deps{Auth: testAuth(), Expenses: &fakeExpenses{}, Categories: fakeCats{}, AllowedOrigins: []string{"http://localhost:5173"}})
+	pre := httptest.NewRequest("OPTIONS", "/api/v1/categories", nil)
+	pre.Header.Set("Origin", "http://localhost:5173")
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
+	r.ServeHTTP(rec, pre)
+	if rec.Code != 204 || rec.Header().Get("Access-Control-Allow-Origin") != "http://localhost:5173" {
+		t.Errorf("listed origin: %d %v", rec.Code, rec.Header())
+	}
+	if rec.Header().Get("Access-Control-Allow-Credentials") != "" {
+		t.Errorf("credentials must never be allowed cross-origin")
+	}
+	if strings.Contains(strings.ToLower(rec.Header().Get("Access-Control-Allow-Headers")), "authorization") {
+		t.Errorf("Authorization is no longer used: %v", rec.Header())
+	}
+	bad := httptest.NewRequest("GET", "/api/v1/categories", nil)
+	bad.Header.Set("Origin", "https://evil.example")
+	bad.AddCookie(&http.Cookie{Name: "mb_session", Value: tokAdmin})
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, bad)
 	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
 		t.Errorf("unlisted origin granted: %v", rec.Header())
 	}

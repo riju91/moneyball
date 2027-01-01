@@ -41,11 +41,15 @@ func scanPaymentMethod(row pgx.Row) (*domain.PaymentMethod, error) {
 }
 
 func (r *PaymentMethodRepo) List(ctx context.Context, activeOnly bool) ([]domain.PaymentMethod, error) {
-	q := selectPaymentMethod
-	if activeOnly {
-		q += " WHERE pm.is_active"
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
 	}
-	rows, err := r.pool.Query(ctx, q+" ORDER BY pm.is_active DESC, pm.id")
+	q := selectPaymentMethod + " WHERE pm.account_id = $1"
+	if activeOnly {
+		q += " AND pm.is_active"
+	}
+	rows, err := r.pool.Query(ctx, q+" ORDER BY pm.is_active DESC, pm.id", acct)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +66,11 @@ func (r *PaymentMethodRepo) List(ctx context.Context, activeOnly bool) ([]domain
 }
 
 func (r *PaymentMethodRepo) Get(ctx context.Context, id int64) (*domain.PaymentMethod, error) {
-	m, err := scanPaymentMethod(r.pool.QueryRow(ctx, selectPaymentMethod+" WHERE pm.id=$1", id))
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m, err := scanPaymentMethod(r.pool.QueryRow(ctx, selectPaymentMethod+" WHERE pm.id=$1 AND pm.account_id=$2", id, acct))
 	return m, mapErr(err)
 }
 
@@ -74,12 +82,16 @@ func nullIfEmpty(s string) *string {
 }
 
 func (r *PaymentMethodRepo) Create(ctx context.Context, in domain.PaymentMethodInput) (*domain.PaymentMethod, error) {
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var id int64
-	err := r.pool.QueryRow(ctx, `
-INSERT INTO payment_methods (type, bank_name, last4, nickname, belongs_to, expiry_date, is_active)
-VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+	err = r.pool.QueryRow(ctx, `
+INSERT INTO payment_methods (account_id, type, bank_name, last4, nickname, belongs_to, expiry_date, is_active)
+VALUES ($8,$1,$2,$3,$4,$5,$6,$7) RETURNING id`,
 		in.Type, nullIfEmpty(in.BankName), nullIfEmpty(in.Last4), nullIfEmpty(in.Nickname),
-		in.BelongsToID, in.ExpiryDate, in.IsActive).Scan(&id)
+		in.BelongsToID, in.ExpiryDate, in.IsActive, acct).Scan(&id)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -87,11 +99,15 @@ VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
 }
 
 func (r *PaymentMethodRepo) Update(ctx context.Context, id int64, in domain.PaymentMethodInput) (*domain.PaymentMethod, error) {
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
 	tag, err := r.pool.Exec(ctx, `
 UPDATE payment_methods SET type=$2, bank_name=$3, last4=$4, nickname=$5, belongs_to=$6,
-       expiry_date=$7, is_active=$8, updated_at=now() WHERE id=$1`,
+       expiry_date=$7, is_active=$8, updated_at=now() WHERE id=$1 AND account_id=$9`,
 		id, in.Type, nullIfEmpty(in.BankName), nullIfEmpty(in.Last4), nullIfEmpty(in.Nickname),
-		in.BelongsToID, in.ExpiryDate, in.IsActive)
+		in.BelongsToID, in.ExpiryDate, in.IsActive, acct)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -102,7 +118,11 @@ UPDATE payment_methods SET type=$2, bank_name=$3, last4=$4, nickname=$5, belongs
 }
 
 func (r *PaymentMethodRepo) Delete(ctx context.Context, id int64) error {
-	tag, err := r.pool.Exec(ctx, `DELETE FROM payment_methods WHERE id=$1`, id)
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := r.pool.Exec(ctx, `DELETE FROM payment_methods WHERE id=$1 AND account_id=$2`, id, acct)
 	if err != nil {
 		return conflictMsg(err, "This payment method is used by existing expenses; mark it inactive instead")
 	}

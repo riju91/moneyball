@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { Signed } from "../test/user";
 import { api } from "../api";
 import type { Category, Expense, Recurring } from "../types";
 import { methods, people } from "../testdata";
@@ -12,7 +13,7 @@ const mkCats = (): Category[] => [
   { id: 1, name: "Food", color: "#f97316", type: "EXPENSE", subcategories: [{ id: 10, categoryId: 1, name: "Dining" }] },
   { id: 2, name: "Transport", color: "#0ea5e9", type: "EXPENSE", subcategories: [] },
 ];
-const renderAt = (path: string) => render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>);
+const renderAt = (path: string) => render(<MemoryRouter initialEntries={[path]}><Signed><App /></Signed></MemoryRouter>);
 
 beforeEach(() => {
   categories = mkCats();

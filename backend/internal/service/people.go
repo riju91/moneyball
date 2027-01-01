@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"net/mail"
 	"regexp"
 	"strings"
 	"time"
@@ -44,20 +45,45 @@ func (s *participantService) Get(ctx context.Context, id int64) (*domain.Partici
 	return s.repo.Get(ctx, id)
 }
 
-func (s *participantService) Create(ctx context.Context, name string) (*domain.Participant, error) {
-	name, err := cleanName(name)
-	if err != nil {
-		return nil, err
+// cleanParticipant validates a participant payload. The email is the Google account the
+// person signs in with: optional, normalised to lower case, and a bare address.
+func cleanParticipant(in domain.ParticipantInput) (domain.ParticipantInput, error) {
+	name, nameErr := cleanName(in.Name)
+	ve := domain.NewValidationError()
+	if nameErr != nil {
+		if v, ok := nameErr.(*domain.ValidationError); ok {
+			for k, m := range v.Fields {
+				ve.Add(k, m)
+			}
+		}
 	}
-	return s.repo.Create(ctx, name)
+	email := strings.ToLower(strings.TrimSpace(in.Email))
+	if email != "" {
+		addr, err := mail.ParseAddress(email)
+		if err != nil || addr.Address != email || !strings.Contains(email, "@") || len(email) > 254 {
+			ve.Add("email", "enter a valid email address, e.g. name@gmail.com")
+		}
+	}
+	if len(ve.Fields) > 0 {
+		return domain.ParticipantInput{}, ve
+	}
+	return domain.ParticipantInput{Name: name, Email: email}, nil
 }
 
-func (s *participantService) Update(ctx context.Context, id int64, name string) (*domain.Participant, error) {
-	name, err := cleanName(name)
+func (s *participantService) Create(ctx context.Context, in domain.ParticipantInput) (*domain.Participant, error) {
+	in, err := cleanParticipant(in)
 	if err != nil {
 		return nil, err
 	}
-	return s.repo.Update(ctx, id, name)
+	return s.repo.Create(ctx, in)
+}
+
+func (s *participantService) Update(ctx context.Context, id int64, in domain.ParticipantInput) (*domain.Participant, error) {
+	in, err := cleanParticipant(in)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.Update(ctx, id, in)
 }
 
 func (s *participantService) Delete(ctx context.Context, id int64) error {

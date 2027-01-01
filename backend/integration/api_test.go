@@ -17,11 +17,14 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"moneyball/backend/internal/auth"
 	"moneyball/backend/internal/config"
 	"moneyball/backend/internal/db"
+	"moneyball/backend/internal/devoidc"
 	"moneyball/backend/internal/handler"
 	"moneyball/backend/internal/repository"
 	"moneyball/backend/internal/service"
@@ -29,9 +32,27 @@ import (
 )
 
 var (
-	pool   *pgxpool.Pool
-	server *httptest.Server
+	dbCfg   config.Database
+	pool    *pgxpool.Pool
+	server  *httptest.Server
+	authSvc *auth.Service
+	idp     *devoidc.Server // stands in for Google
+	idpURL  string
 )
+
+// The people reset() creates. Riju and Maddy belong to account 1 (alpha), Sam to account 2
+// (bravo). The admin is an administrator from the config, working in account 1.
+const (
+	alpha, bravo = int64(1), int64(2)
+
+	emailRiju  = "riju@example.com"
+	emailMaddy = "maddy@example.com"
+	emailSam   = "sam@example.com"
+	emailAdmin = "admin@example.com"
+)
+
+// Session tokens for those people, refreshed by reset().
+var tokRiju, tokMaddy, tokSam, tokAdmin string
 
 func TestMain(m *testing.M) {
 	path := os.Getenv("MONEYBALL_TEST_CONFIG")
@@ -47,6 +68,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "refusing to run: database %q does not end in _test\n", cfg.Database.Name)
 		os.Exit(1)
 	}
+	dbCfg = cfg.Database
 	ctx := context.Background()
 	pool, err = db.Connect(ctx, cfg.Database)
 	if err != nil {
@@ -60,17 +82,32 @@ func TestMain(m *testing.M) {
 	cats := repository.NewCategoryRepo(pool)
 	methods := repository.NewPaymentMethodRepo(pool)
 	people := repository.NewParticipantRepo(pool)
-	server = httptest.NewServer(handler.NewRouter(handler.Deps{
+
+	// a local identity provider plays Google, so the real OpenID Connect code runs end to end
+	idp = devoidc.New("test-client", "test-secret")
+	idpServer := httptest.NewServer(idp)
+	idp.Issuer = idpServer.URL
+	idpURL = idpServer.URL
+	server = httptest.NewUnstartedServer(nil)
+	oidc := auth.NewOIDC(auth.OIDCConfig{Issuer: idpURL, ClientID: "test-client", ClientSecret: "test-secret",
+		RedirectURL: "http://" + server.Listener.Addr().String() + "/api/v1/auth/google/callback"})
+	authSvc = auth.NewService(repository.NewSessionRepo(pool), []string{emailAdmin}, time.Hour)
+	server.Config.Handler = handler.NewRouter(handler.Deps{
 		Expenses:       service.NewExpenseService(repository.NewExpenseRepo(pool), cats, methods, people),
 		Categories:     service.NewCategoryService(cats),
 		Recurring:      service.NewRecurringService(repository.NewRecurringRepo(pool), cats, methods, people),
 		Participants:   service.NewParticipantService(people),
 		PaymentMethods: service.NewPaymentMethodService(methods, people),
+		Accounts:       service.NewAccountService(repository.NewAccountRepo(pool)),
+		Auth:           authSvc,
+		Identity:       oidc,
 		Pinger:         pool,
 		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
-	}))
+	})
+	server.Start()
 	code := m.Run()
 	server.Close()
+	idpServer.Close()
 	pool.Close()
 	os.Exit(code)
 }
@@ -89,25 +126,47 @@ const (
 
 var pmIDs = map[string]int64{"UPI": pmUPI, "CASH": pmCash}
 
-// reset empties all tables and reinstalls the baseline participants and payment
-// methods (the same rows migration 005 seeds), so every test starts from a clean slate.
+// reset empties all tables and reinstalls two accounts with their people, the baseline
+// payment methods of account 1, and a signed-in session for each person, so every test starts
+// from a clean slate. Tests act as the admin working in account 1 unless they say otherwise.
 func reset(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `TRUNCATE expenses, recurring_expenses, subcategories, categories,
-		payment_methods, participants RESTART IDENTITY CASCADE`); err != nil {
+	if _, err := pool.Exec(ctx, `TRUNCATE sessions, expenses, recurring_expenses, subcategories, categories,
+		payment_methods, participants, accounts RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `
-INSERT INTO participants (name) VALUES ('Riju'), ('Maddy');
-INSERT INTO payment_methods (type, bank_name, last4, nickname, belongs_to, expiry_date) VALUES
-  ('UPI', NULL, NULL, NULL, NULL, NULL),
-  ('CASH', NULL, NULL, NULL, NULL, NULL),
-  ('NET_BANKING', NULL, NULL, NULL, NULL, NULL),
-  ('CREDIT_CARD', 'HDFC Bank', '1234', NULL, 1, DATE '2028-08-31'),
-  ('DEBIT_CARD', 'SBI', '5678', NULL, 2, DATE '2027-11-30')`); err != nil {
+INSERT INTO accounts (name) VALUES ('Alpha'), ('Bravo');
+INSERT INTO participants (account_id, name, email) VALUES
+  (1, 'Riju', 'riju@example.com'), (1, 'Maddy', 'maddy@example.com'), (2, 'Sam', 'sam@example.com');
+INSERT INTO payment_methods (account_id, type, bank_name, last4, nickname, belongs_to, expiry_date) VALUES
+  (1, 'UPI', NULL, NULL, NULL, NULL, NULL),
+  (1, 'CASH', NULL, NULL, NULL, NULL, NULL),
+  (1, 'NET_BANKING', NULL, NULL, NULL, NULL, NULL),
+  (1, 'CREDIT_CARD', 'HDFC Bank', '1234', NULL, 1, DATE '2028-08-31'),
+  (1, 'DEBIT_CARD', 'SBI', '5678', NULL, 2, DATE '2027-11-30')`); err != nil {
 		t.Fatal(err)
 	}
+	tokRiju, tokMaddy, tokSam = login(t, emailRiju), login(t, emailMaddy), login(t, emailSam)
+	tokAdmin = login(t, emailAdmin)
+	admin, err := authSvc.Authenticate(ctx, tokAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := authSvc.SelectAccount(ctx, tokAdmin, admin, alpha); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// login creates a session for an email, as a successful Google sign-in would.
+func login(t *testing.T, email string) string {
+	t.Helper()
+	tok, _, err := authSvc.Login(context.Background(), auth.Identity{Email: email, Name: email})
+	if err != nil {
+		t.Fatalf("login %s: %v", email, err)
+	}
+	return tok
 }
 
 // pmOf returns the id of an embedded payment method / payer ref, or 0 when it is null.
@@ -131,7 +190,14 @@ type resp struct {
 	Raw    []byte
 }
 
+// call acts as the admin working in account 1.
 func call(t *testing.T, method, path string, body any) resp {
+	t.Helper()
+	return callAs(t, tokAdmin, method, path, body)
+}
+
+// callAs sends a request with the given session token (empty = not signed in).
+func callAs(t *testing.T, token, method, path string, body any) resp {
 	t.Helper()
 	var rdr io.Reader
 	if body != nil {
@@ -140,6 +206,10 @@ func call(t *testing.T, method, path string, body any) resp {
 	}
 	req, _ := http.NewRequest(method, server.URL+path, rdr)
 	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.AddCookie(&http.Cookie{Name: "mb_session", Value: token})
+	}
+	req.Header.Set("X-Requested-With", "moneyball")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -1410,7 +1480,9 @@ func TestAnalyticsLimitsMonthlyTrend(t *testing.T) {
 
 func exportCSV(t *testing.T, q string) (*http.Response, [][]string) {
 	t.Helper()
-	res, err := http.Get(server.URL + "/api/v1/expenses/export?" + q)
+	req, _ := http.NewRequest("GET", server.URL+"/api/v1/expenses/export?"+q, nil)
+	req.AddCookie(&http.Cookie{Name: "mb_session", Value: tokAdmin})
+	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

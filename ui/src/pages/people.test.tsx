@@ -3,10 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { Signed, participantMe } from "../test/user";
 import { api, ApiError } from "../api";
 import { methods, people } from "../testdata";
 
-const renderAt = (path: string) => render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>);
+const renderAt = (path: string) => render(<MemoryRouter initialEntries={[path]}><Signed><App /></Signed></MemoryRouter>);
 
 beforeEach(() => {
   vi.spyOn(api, "participants").mockResolvedValue(structuredClone(people));
@@ -39,12 +40,13 @@ describe("participants page", () => {
   });
 
   it("adds a participant and reloads", async () => {
-    const create = vi.spyOn(api, "createParticipant").mockResolvedValue({ id: 3, name: "Sam" });
+    const create = vi.spyOn(api, "createParticipant").mockResolvedValue({ id: 3, name: "Sam", email: "sam@example.com" });
     renderAt("/participants");
     await screen.findByText(/Riju/);
     await userEvent.type(screen.getByLabelText("New participant"), "  Sam ");
+    await userEvent.type(screen.getByLabelText(/Google email/), " sam@example.com ");
     await userEvent.click(screen.getByRole("button", { name: "Add participant" }));
-    await waitFor(() => expect(create).toHaveBeenCalledWith("Sam"));
+    await waitFor(() => expect(create).toHaveBeenCalledWith({ name: "Sam", email: "sam@example.com" }));
     expect(await screen.findByText("Participant added")).toBeInTheDocument();
     expect(api.participants).toHaveBeenCalledTimes(2);
   });
@@ -59,15 +61,17 @@ describe("participants page", () => {
   });
 
   it("renames and deletes a participant", async () => {
-    const update = vi.spyOn(api, "updateParticipant").mockResolvedValue({ id: 1, name: "Riju S" });
+    const update = vi.spyOn(api, "updateParticipant").mockResolvedValue({ id: 1, name: "Riju S", email: "riju@example.com" });
     const del = vi.spyOn(api, "deleteParticipant").mockResolvedValue();
     renderAt("/participants");
     await userEvent.click(await screen.findByRole("button", { name: "Edit participant Riju" }));
     const input = screen.getByLabelText("Participant name");
     await userEvent.clear(input);
     await userEvent.type(input, "Riju S");
+    await userEvent.clear(screen.getByLabelText("Participant email"));
+    await userEvent.type(screen.getByLabelText("Participant email"), "riju.s@example.com");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(update).toHaveBeenCalledWith(1, "Riju S"));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(1, { name: "Riju S", email: "riju.s@example.com" }));
 
     await userEvent.click(await screen.findByRole("button", { name: "Delete participant Maddy" }));
     expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("Maddy"));
@@ -229,5 +233,18 @@ describe("payment methods page", () => {
     const form = within(await screen.findByRole("form", { name: "New payment method" }));
     await userEvent.click(form.getByRole("button", { name: "Add payment method" }));
     expect(await screen.findByText(/expiry date is too far in the future/)).toBeInTheDocument();
+  });
+});
+
+describe("participants page for a non-admin", () => {
+  it("shows who can sign in but offers no way to change it", async () => {
+    render(<MemoryRouter initialEntries={["/participants"]}><Signed me={participantMe}><App /></Signed></MemoryRouter>);
+    expect(await screen.findByText(/Riju/)).toBeInTheDocument();
+    expect(screen.getByText("riju@example.com")).toBeInTheDocument();
+    expect(screen.getByText(/No Google email/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("New participant")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Edit participant/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Delete participant/ })).toBeNull();
+    expect(screen.getByText(/Only an administrator can add/)).toBeInTheDocument();
   });
 });

@@ -7,7 +7,19 @@ export type PaymentMethodType = "UPI" | "CASH" | "NET_BANKING" | "CREDIT_CARD" |
 /** A payment method as embedded in an expense: its display name and type. */
 export interface PaymentMethodRef { id: number; name: string; type: PaymentMethodType }
 
-export interface Participant { id: number; name: string }
+export interface Participant { id: number; name: string; email: string }
+export interface PersonInput { name: string; email: string }
+
+/** Who is signed in, and which account they are working in. */
+export interface Me {
+  email: string;
+  name: string;
+  isAdmin: boolean;
+  participant: { id: number; name: string } | null;
+  /** null until an administrator picks an account */
+  account: { id: number; name: string } | null;
+}
+export interface Account { id: number; name: string; participantCount: number }
 
 export interface PaymentMethod {
   id: number;

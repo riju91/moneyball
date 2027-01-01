@@ -1,6 +1,6 @@
 import type { Participant, PaymentMethod } from "./types";
 
-export const people: Participant[] = [{ id: 1, name: "Riju" }, { id: 2, name: "Maddy" }];
+export const people: Participant[] = [{ id: 1, name: "Riju", email: "riju@example.com" }, { id: 2, name: "Maddy", email: "" }];
 
 export const methods: PaymentMethod[] = [
   { id: 1, type: "UPI", name: "UPI", bankName: "", last4: "", nickname: "", belongsTo: null, expiryDate: null, isActive: true },

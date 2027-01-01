@@ -68,11 +68,15 @@ func scanExpense(row pgx.Row) (*domain.Expense, error) {
 }
 
 func (r *ExpenseRepo) Create(ctx context.Context, in domain.ExpenseInput) (*domain.Expense, error) {
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var id int64
-	err := r.pool.QueryRow(ctx, `
-INSERT INTO expenses (expense_date, payment_method_id, paid_by_id, amount_paise, category_id, subcategory_id, description)
-VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-		in.Date, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description).Scan(&id)
+	err = r.pool.QueryRow(ctx, `
+INSERT INTO expenses (expense_date, payment_method_id, paid_by_id, amount_paise, category_id, subcategory_id, description, account_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+		in.Date, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, acct).Scan(&id)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -80,16 +84,24 @@ VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
 }
 
 func (r *ExpenseRepo) Get(ctx context.Context, id int64) (*domain.Expense, error) {
-	e, err := scanExpense(r.pool.QueryRow(ctx, selectExpense+" WHERE e.id = $1", id))
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	e, err := scanExpense(r.pool.QueryRow(ctx, selectExpense+" WHERE e.id = $1 AND e.account_id = $2", id, acct))
 	return e, mapErr(err)
 }
 
 func (r *ExpenseRepo) Update(ctx context.Context, id int64, in domain.ExpenseInput) (*domain.Expense, error) {
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
 	tag, err := r.pool.Exec(ctx, `
 UPDATE expenses SET expense_date=$2, payment_method_id=$3, paid_by_id=$4, amount_paise=$5,
        category_id=$6, subcategory_id=$7, description=$8, updated_at=now()
-WHERE id=$1`,
-		id, in.Date, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description)
+WHERE id=$1 AND account_id=$9`,
+		id, in.Date, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, acct)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -100,7 +112,11 @@ WHERE id=$1`,
 }
 
 func (r *ExpenseRepo) Delete(ctx context.Context, id int64) error {
-	tag, err := r.pool.Exec(ctx, `DELETE FROM expenses WHERE id=$1`, id)
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := r.pool.Exec(ctx, `DELETE FROM expenses WHERE id=$1 AND account_id=$2`, id, acct)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -110,14 +126,16 @@ func (r *ExpenseRepo) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
-// buildWhere turns a filter into a WHERE clause and positional args.
-func buildWhere(f domain.ExpenseFilter) (string, []any) {
+// buildWhere turns a filter into a WHERE clause and positional args. The account condition
+// comes first and is always present: no listing, total or export can leave its account.
+func buildWhere(accountID int64, f domain.ExpenseFilter) (string, []any) {
 	var conds []string
 	var args []any
 	add := func(cond string, v any) {
 		args = append(args, v)
 		conds = append(conds, fmt.Sprintf(cond, len(args)))
 	}
+	add("e.account_id = $%d", accountID)
 	if f.CategoryType != "" {
 		add("e.category_id IN (SELECT id FROM categories WHERE type = $%d)", f.CategoryType)
 	}
@@ -141,9 +159,6 @@ func buildWhere(f domain.ExpenseFilter) (string, []any) {
 	if f.PaidByID != nil {
 		add("e.paid_by_id = $%d", *f.PaidByID)
 	}
-	if len(conds) == 0 {
-		return "", args
-	}
 	return " WHERE " + strings.Join(conds, " AND "), args
 }
 
@@ -161,7 +176,11 @@ func orderBy(sort string) string {
 }
 
 func (r *ExpenseRepo) List(ctx context.Context, f domain.ExpenseFilter) (*domain.ExpensePage, error) {
-	where, args := buildWhere(f)
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	where, args := buildWhere(acct, f)
 	page := &domain.ExpensePage{Items: []domain.Expense{}}
 
 	if err := r.pool.QueryRow(ctx,
@@ -189,11 +208,15 @@ func (r *ExpenseRepo) List(ctx context.Context, f domain.ExpenseFilter) (*domain
 }
 
 func (r *ExpenseRepo) Totals(ctx context.Context, f domain.ExpenseFilter) (domain.Totals, error) {
-	where, args := buildWhere(f)
+	var t domain.Totals
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return t, err
+	}
+	where, args := buildWhere(acct, f)
 	rows, err := r.pool.Query(ctx, `
 SELECT c.type, COALESCE(SUM(e.amount_paise), 0)
 FROM expenses e JOIN categories c ON c.id = e.category_id`+where+` GROUP BY c.type`, args...)
-	var t domain.Totals
 	if err != nil {
 		return t, err
 	}
@@ -220,6 +243,10 @@ FROM expenses e JOIN categories c ON c.id = e.category_id`+where+` GROUP BY c.ty
 // (the filter's, else EXPENSE) so the slices add up to something meaningful; the monthly
 // trend keeps all types.
 func (r *ExpenseRepo) Analytics(ctx context.Context, f domain.ExpenseFilter) (*domain.Analytics, error) {
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
 	a := &domain.Analytics{BreakdownType: f.CategoryType, ByCategory: []domain.BreakdownItem{},
 		ByPaymentMethod: []domain.BreakdownItem{}, ByPaidBy: []domain.BreakdownItem{}, Monthly: []domain.MonthTotals{}}
 	if a.BreakdownType == "" {
@@ -227,7 +254,7 @@ func (r *ExpenseRepo) Analytics(ctx context.Context, f domain.ExpenseFilter) (*d
 	}
 	bf := f
 	bf.CategoryType = a.BreakdownType
-	bw, bargs := buildWhere(bf)
+	bw, bargs := buildWhere(acct, bf)
 	const from = " FROM expenses e JOIN categories c ON c.id = e.category_id"
 
 	rows, err := r.pool.Query(ctx, `SELECT c.id, c.name, c.color, SUM(e.amount_paise), COUNT(*)`+from+bw+
@@ -296,7 +323,7 @@ func (r *ExpenseRepo) Analytics(ctx context.Context, f domain.ExpenseFilter) (*d
 		return nil, err
 	}
 
-	w, args := buildWhere(f)
+	w, args := buildWhere(acct, f)
 	rows, err = r.pool.Query(ctx, `SELECT to_char(e.expense_date, 'YYYY-MM'), c.type, SUM(e.amount_paise)`+from+w+
 		` GROUP BY 1, 2 ORDER BY 1`, args...)
 	if err != nil {

@@ -12,8 +12,9 @@ import (
 )
 
 type stubPeople struct {
-	name string
-	err  error
+	name  string
+	email string
+	err   error
 }
 
 func (s *stubPeople) List(context.Context) ([]domain.Participant, error) {
@@ -25,19 +26,19 @@ func (s *stubPeople) Get(_ context.Context, id int64) (*domain.Participant, erro
 	}
 	return &domain.Participant{ID: id, Name: "Riju"}, nil
 }
-func (s *stubPeople) Create(_ context.Context, n string) (*domain.Participant, error) {
-	s.name = n
+func (s *stubPeople) Create(_ context.Context, in domain.ParticipantInput) (*domain.Participant, error) {
+	s.name, s.email = in.Name, in.Email
 	if s.err != nil {
 		return nil, s.err
 	}
-	return &domain.Participant{ID: 3, Name: n}, nil
+	return &domain.Participant{ID: 3, Name: in.Name, Email: in.Email}, nil
 }
-func (s *stubPeople) Update(_ context.Context, id int64, n string) (*domain.Participant, error) {
-	s.name = n
+func (s *stubPeople) Update(_ context.Context, id int64, in domain.ParticipantInput) (*domain.Participant, error) {
+	s.name, s.email = in.Name, in.Email
 	if s.err != nil {
 		return nil, s.err
 	}
-	return &domain.Participant{ID: id, Name: n}, nil
+	return &domain.Participant{ID: id, Name: in.Name, Email: in.Email}, nil
 }
 func (s *stubPeople) Delete(context.Context, int64) error { return s.err }
 
@@ -80,7 +81,7 @@ func (s *stubMethods) Update(_ context.Context, id int64, in domain.PaymentMetho
 func (s *stubMethods) Delete(context.Context, int64) error { return s.err }
 
 func peopleRouter(p *stubPeople, m *stubMethods) http.Handler {
-	return NewRouter(Deps{Expenses: &fakeExpenses{}, Categories: fakeCats{}, Participants: p, PaymentMethods: m})
+	return NewRouter(Deps{Auth: testAuth(), Expenses: &fakeExpenses{}, Categories: fakeCats{}, Participants: p, PaymentMethods: m})
 }
 
 func TestParticipantEndpoints(t *testing.T) {

@@ -17,8 +17,10 @@ services:
       - { key: MONEYBALL_DATABASE_PASSWORD, sync: false }
       - { key: MONEYBALL_DATABASE_NAME, sync: false }
       - { key: MONEYBALL_DATABASE_SSLMODE, value: require }
-      # origins of the Android and iOS apps (the UI served by this service is same-origin and needs none)
-      - { key: MONEYBALL_SERVER_ALLOWEDORIGINS, value: "capacitor://localhost,https://localhost" }
-      # the app has no user accounts: protect it with HTTP basic auth
-      - { key: MONEYBALL_AUTH_USERNAME, sync: false }
-      - { key: MONEYBALL_AUTH_PASSWORD, sync: false }
+      # sign-in with Google (see README: Google sign-in). The redirect URL is
+      # https://<your-app>.onrender.com/api/v1/auth/google/callback
+      - { key: MONEYBALL_AUTH_GOOGLE_CLIENTID, sync: false }
+      - { key: MONEYBALL_AUTH_GOOGLE_CLIENTSECRET, sync: false }
+      - { key: MONEYBALL_AUTH_GOOGLE_REDIRECTURL, sync: false }
+      # comma-separated Google emails of the administrators (they add accounts and participants)
+      - { key: MONEYBALL_AUTH_ADMINEMAILS, sync: false }

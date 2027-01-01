@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { Signed } from "../test/user";
 import { api } from "../api";
 import type { ExpensePage } from "../types";
 
@@ -27,7 +28,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 function z() { return { income: 0, expense: 0, investment: 0, savings: 0 }; }
-const renderAt = (path: string) => render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>);
+const renderAt = (path: string) => render(<MemoryRouter initialEntries={[path]}><Signed><App /></Signed></MemoryRouter>);
 
 describe("mobile layout hooks", () => {
   it("collapses the filters behind a toggle that reports its state", async () => {

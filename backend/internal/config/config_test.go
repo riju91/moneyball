@@ -55,19 +55,49 @@ func TestPlatformPortAndStaticDir(t *testing.T) {
 	}
 }
 
-func TestAuthMustBeSetTogether(t *testing.T) {
+func TestAuthDefaults(t *testing.T) {
 	c, err := Parse([]byte(sample))
-	if err != nil || c.Auth.Enabled() {
-		t.Fatalf("auth should be off by default: %v %+v", err, c.Auth)
+	if err != nil || c.Auth.Configured() || !c.Auth.Secure() || c.Auth.SessionTTL != 7*24*time.Hour || len(c.Auth.AdminEmails) != 0 {
+		t.Fatalf("defaults: %v %+v", err, c.Auth)
 	}
-	t.Setenv("MONEYBALL_AUTH_USERNAME", "riju")
-	if _, err := Parse([]byte(sample)); err == nil {
-		t.Error("a username without a password must be rejected")
+}
+
+func TestAuthFromFileAndEnv(t *testing.T) {
+	c, err := Parse([]byte(sample + `
+auth:
+  adminEmails: ["Admin@Example.com "]
+  sessionTtl: 2h
+  cookieSecure: false
+  google: {clientId: id, clientSecret: sec, redirectUrl: "http://localhost:5173/api/v1/auth/google/callback"}
+`))
+	if err != nil || !c.Auth.Configured() || c.Auth.Secure() || c.Auth.SessionTTL != 2*time.Hour ||
+		len(c.Auth.AdminEmails) != 1 || c.Auth.AdminEmails[0] != "admin@example.com" {
+		t.Fatalf("file: %v %+v", err, c.Auth)
 	}
-	t.Setenv("MONEYBALL_AUTH_PASSWORD", "pw")
+	t.Setenv("MONEYBALL_AUTH_GOOGLE_CLIENTID", "env-id")
+	t.Setenv("MONEYBALL_AUTH_GOOGLE_CLIENTSECRET", "env-secret")
+	t.Setenv("MONEYBALL_AUTH_GOOGLE_REDIRECTURL", "https://app.example.com/api/v1/auth/google/callback")
+	t.Setenv("MONEYBALL_AUTH_ADMINEMAILS", "a@x.com, B@x.com ,")
+	t.Setenv("MONEYBALL_AUTH_COOKIESECURE", "true")
+	t.Setenv("MONEYBALL_AUTH_SESSIONTTL", "24h")
 	c, err = Parse([]byte(sample))
-	if err != nil || !c.Auth.Enabled() {
-		t.Errorf("both set should enable auth: %v %+v", err, c.Auth)
+	if err != nil || c.Auth.Google.ClientID != "env-id" || c.Auth.Google.ClientSecret != "env-secret" ||
+		!c.Auth.Secure() || c.Auth.SessionTTL != 24*time.Hour ||
+		len(c.Auth.AdminEmails) != 2 || c.Auth.AdminEmails[1] != "b@x.com" {
+		t.Fatalf("env: %v %+v", err, c.Auth)
+	}
+}
+
+func TestAuthValidation(t *testing.T) {
+	for name, y := range map[string]string{
+		"partial google settings": "auth: {google: {clientId: id}}",
+		"relative redirect":       "auth: {google: {clientId: i, clientSecret: s, redirectUrl: /callback}}",
+		"bad admin email":         "auth: {adminEmails: [not-an-email]}",
+		"negative ttl":            "auth: {sessionTtl: -1h}",
+	} {
+		if _, err := Parse([]byte(sample + "\n" + y)); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"moneyball/backend/internal/auth"
 	"moneyball/backend/internal/domain"
 )
 
@@ -22,13 +23,17 @@ type Deps struct {
 	Recurring      domain.RecurringService
 	Participants   domain.ParticipantService
 	PaymentMethods domain.PaymentMethodService
+	Accounts       domain.AccountService
+	// Auth resolves sessions; Identity is Google (nil = sign-in is not configured).
+	Auth     Authenticator
+	Identity auth.IdentityProvider
+	// CookieSecure marks cookies Secure (HTTPS only) and enables HSTS.
+	CookieSecure   bool
 	Pinger         domain.Pinger
 	Logger         *slog.Logger
 	AllowedOrigins []string
 	// StaticDir serves a built UI (with SPA fallback) for every non-API route when set.
 	StaticDir string
-	// AuthUser/AuthPassword enable HTTP basic auth (except health probes) when both are set.
-	AuthUser, AuthPassword string
 }
 
 type Handler struct{ Deps }
@@ -41,52 +46,77 @@ func NewRouter(d Deps) http.Handler {
 	h := &Handler{d}
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
-	r.Use(h.requestLog, cors(d.AllowedOrigins))
-	if d.AuthUser != "" && d.AuthPassword != "" {
-		r.Use(basicAuth(d.AuthUser, d.AuthPassword))
-	}
+	r.Use(h.requestLog, h.securityHeaders, cors(d.AllowedOrigins))
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
 	r.Get("/readyz", h.ready)
 
 	r.Route("/api/v1", func(r chi.Router) {
-		r.Route("/expenses", func(r chi.Router) {
-			r.Get("/", h.listExpenses)
-			r.Get("/export", h.exportExpenses)
-			r.Post("/", h.createExpense)
-			r.Get("/{id}", h.getExpense)
-			r.Put("/{id}", h.updateExpense)
-			r.Delete("/{id}", h.deleteExpense)
+		r.Use(csrf)
+
+		// sign-in: open to everyone
+		r.Get("/auth/google/login", h.googleLogin)
+		r.Get("/auth/google/callback", h.googleCallback)
+		r.Get("/auth/me", h.me)
+		r.Post("/auth/logout", h.logout)
+
+		// everything below needs a signed-in user
+		r.Group(func(r chi.Router) {
+			r.Use(h.requireUser)
+			r.Post("/auth/account", h.selectAccount) // admins pick the account to work in
+
+			// administrators manage the accounts themselves
+			r.Route("/accounts", func(r chi.Router) {
+				r.Use(requireAdmin)
+				r.Get("/", h.listAccounts)
+				r.Post("/", h.createAccount)
+				r.Put("/{id}", h.updateAccount)
+				r.Delete("/{id}", h.deleteAccount)
+			})
+
+			// all data lives in an account: these routes only run with one selected
+			r.Group(func(r chi.Router) {
+				r.Use(requireAccount)
+				r.Route("/expenses", func(r chi.Router) {
+					r.Get("/", h.listExpenses)
+					r.Get("/export", h.exportExpenses)
+					r.Post("/", h.createExpense)
+					r.Get("/{id}", h.getExpense)
+					r.Put("/{id}", h.updateExpense)
+					r.Delete("/{id}", h.deleteExpense)
+				})
+				r.Route("/recurring-expenses", func(r chi.Router) {
+					r.Post("/", h.createRecurring)
+					r.Get("/{id}", h.getRecurring)
+					r.Put("/{id}", h.updateRecurring)
+					r.Delete("/{id}", h.deleteRecurring)
+				})
+				r.Get("/summary", h.summary)
+				r.Get("/analytics", h.analytics)
+				r.Get("/payment-method-types", func(w http.ResponseWriter, _ *http.Request) {
+					writeJSON(w, 200, domain.PaymentMethodTypes)
+				})
+				r.Get("/payment-methods", h.listPaymentMethods)
+				r.Post("/payment-methods", h.createPaymentMethod)
+				r.Get("/payment-methods/{id}", h.getPaymentMethod)
+				r.Put("/payment-methods/{id}", h.updatePaymentMethod)
+				r.Delete("/payment-methods/{id}", h.deletePaymentMethod)
+				// everyone in the account can see its participants; only an admin changes them
+				r.Get("/participants", h.listParticipants)
+				r.Get("/participants/{id}", h.getParticipant)
+				r.With(requireAdmin).Post("/participants", h.createParticipant)
+				r.With(requireAdmin).Put("/participants/{id}", h.updateParticipant)
+				r.With(requireAdmin).Delete("/participants/{id}", h.deleteParticipant)
+				r.Get("/categories", h.listCategories)
+				r.Post("/categories", h.createCategory)
+				r.Get("/categories/{id}", h.getCategory)
+				r.Put("/categories/{id}", h.updateCategory)
+				r.Delete("/categories/{id}", h.deleteCategory)
+				r.Post("/categories/{id}/subcategories", h.createSubcategory)
+				r.Put("/subcategories/{id}", h.updateSubcategory)
+				r.Delete("/subcategories/{id}", h.deleteSubcategory)
+			})
 		})
-		r.Route("/recurring-expenses", func(r chi.Router) {
-			r.Post("/", h.createRecurring)
-			r.Get("/{id}", h.getRecurring)
-			r.Put("/{id}", h.updateRecurring)
-			r.Delete("/{id}", h.deleteRecurring)
-		})
-		r.Get("/summary", h.summary)
-		r.Get("/analytics", h.analytics)
-		r.Get("/payment-method-types", func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, 200, domain.PaymentMethodTypes)
-		})
-		r.Get("/payment-methods", h.listPaymentMethods)
-		r.Post("/payment-methods", h.createPaymentMethod)
-		r.Get("/payment-methods/{id}", h.getPaymentMethod)
-		r.Put("/payment-methods/{id}", h.updatePaymentMethod)
-		r.Delete("/payment-methods/{id}", h.deletePaymentMethod)
-		r.Get("/participants", h.listParticipants)
-		r.Post("/participants", h.createParticipant)
-		r.Get("/participants/{id}", h.getParticipant)
-		r.Put("/participants/{id}", h.updateParticipant)
-		r.Delete("/participants/{id}", h.deleteParticipant)
-		r.Get("/categories", h.listCategories)
-		r.Post("/categories", h.createCategory)
-		r.Get("/categories/{id}", h.getCategory)
-		r.Put("/categories/{id}", h.updateCategory)
-		r.Delete("/categories/{id}", h.deleteCategory)
-		r.Post("/categories/{id}/subcategories", h.createSubcategory)
-		r.Put("/subcategories/{id}", h.updateSubcategory)
-		r.Delete("/subcategories/{id}", h.deleteSubcategory)
 	})
 	if d.StaticDir != "" {
 		r.NotFound(spaHandler(d.StaticDir))

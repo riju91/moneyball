@@ -48,7 +48,7 @@ func (p *pagedExpenses) List(_ context.Context, f domain.ExpenseFilter) (*domain
 
 func exportRouter(p *pagedExpenses) http.Handler {
 	p.fakeExpenses = &fakeExpenses{}
-	return NewRouter(Deps{Expenses: p, Categories: fakeCats{}})
+	return NewRouter(Deps{Auth: testAuth(), Expenses: p, Categories: fakeCats{}})
 }
 
 func parseCSV(t *testing.T, body string) [][]string {
@@ -203,7 +203,9 @@ func TestExportErrors(t *testing.T) {
 func TestExportMidStreamFailureAbortsTheDownload(t *testing.T) {
 	srv := httptest.NewServer(exportRouter(&pagedExpenses{n: 250, failFrom: 2}))
 	defer srv.Close()
-	resp, err := http.Get(srv.URL + "/api/v1/expenses/export")
+	req, _ := http.NewRequest("GET", srv.URL+"/api/v1/expenses/export", nil)
+	req.AddCookie(&http.Cookie{Name: "mb_session", Value: tokAdmin})
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return // the connection was dropped before headers: also a visible failure
 	}
@@ -213,18 +215,17 @@ func TestExportMidStreamFailureAbortsTheDownload(t *testing.T) {
 	}
 }
 
-func TestExportRequiresAuthWhenConfigured(t *testing.T) {
+func TestExportRequiresSignIn(t *testing.T) {
 	p := &pagedExpenses{n: 1}
 	p.fakeExpenses = &fakeExpenses{}
-	r := NewRouter(Deps{Expenses: p, Categories: fakeCats{}, AuthUser: "riju", AuthPassword: "pw"})
-	if rec := do(t, r, "GET", "/api/v1/expenses/export", ""); rec.Code != 401 {
+	r := NewRouter(Deps{Auth: testAuth(), Expenses: p, Categories: fakeCats{}})
+	if rec := doAs(t, r, "", "GET", "/api/v1/expenses/export", ""); rec.Code != 401 {
 		t.Errorf("export must be protected: %d", rec.Code)
 	}
-	req := httptest.NewRequest("GET", "/api/v1/expenses/export", nil)
-	req.SetBasicAuth("riju", "pw")
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-	if rec.Code != 200 {
-		t.Errorf("authenticated export: %d", rec.Code)
+	if rec := doAs(t, r, "not-a-real-token", "GET", "/api/v1/expenses/export", ""); rec.Code != 401 {
+		t.Errorf("an unknown session must not export: %d", rec.Code)
+	}
+	if rec := doAs(t, r, tokUser, "GET", "/api/v1/expenses/export", ""); rec.Code != 200 {
+		t.Errorf("a participant can export their account: %d", rec.Code)
 	}
 }

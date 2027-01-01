@@ -1,7 +1,3 @@
 node_modules
 dist
 **/*.log
-android
-ios
-assets
-.env.mobile*

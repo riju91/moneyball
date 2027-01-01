@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { Signed } from "../test/user";
 import { api } from "../api";
 import type { ExpensePage, Summary } from "../types";
 
@@ -30,7 +31,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-const renderList = (path = "/analytics") => render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>);
+const renderList = (path = "/analytics") => render(<MemoryRouter initialEntries={[path]}><Signed><App /></Signed></MemoryRouter>);
 const num = (s: string) => s.replace(/\s/g, "");
 
 describe("savings totals", () => {

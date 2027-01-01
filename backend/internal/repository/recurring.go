@@ -17,6 +17,10 @@ func NewRecurringRepo(pool *pgxpool.Pool) *RecurringRepo { return &RecurringRepo
 var _ domain.RecurringRepository = (*RecurringRepo)(nil)
 
 func (r *RecurringRepo) Create(ctx context.Context, in domain.RecurringInput, dates []time.Time) (*domain.RecurringExpense, error) {
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -25,18 +29,18 @@ func (r *RecurringRepo) Create(ctx context.Context, in domain.RecurringInput, da
 
 	var id int64
 	err = tx.QueryRow(ctx, `
-INSERT INTO recurring_expenses (frequency, start_date, occurrences, payment_method_id, paid_by_id, amount_paise, category_id, subcategory_id, description)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-		in.Frequency, in.Date, len(dates), in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description).Scan(&id)
+INSERT INTO recurring_expenses (frequency, start_date, occurrences, payment_method_id, paid_by_id, amount_paise, category_id, subcategory_id, description, account_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+		in.Frequency, in.Date, len(dates), in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, acct).Scan(&id)
 	if err != nil {
 		return nil, mapErr(err)
 	}
 	batch := &pgx.Batch{}
 	for _, d := range dates {
 		batch.Queue(`
-INSERT INTO expenses (expense_date, payment_method_id, paid_by_id, amount_paise, category_id, subcategory_id, description, recurring_expense_id)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-			d, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, id)
+INSERT INTO expenses (expense_date, payment_method_id, paid_by_id, amount_paise, category_id, subcategory_id, description, recurring_expense_id, account_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+			d, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, id, acct)
 	}
 	br := tx.SendBatch(ctx, batch)
 	for range dates {
@@ -55,9 +59,13 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
 }
 
 func (r *RecurringRepo) Get(ctx context.Context, id int64) (*domain.RecurringExpense, error) {
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var re domain.RecurringExpense
 	var refs pmRefCols
-	err := r.pool.QueryRow(ctx, `
+	err = r.pool.QueryRow(ctx, `
 SELECT r.id, r.frequency, r.start_date, r.occurrences, r.amount_paise,
        c.id, c.name, c.color, c.type, s.id, s.name, r.description, r.created_at, r.updated_at,
        pm.id, pm.type, pm.nickname, pm.bank_name, pm.last4, pb.id, pb.name
@@ -66,7 +74,7 @@ JOIN categories c ON c.id = r.category_id
 JOIN subcategories s ON s.id = r.subcategory_id
 LEFT JOIN payment_methods pm ON pm.id = r.payment_method_id
 LEFT JOIN participants pb    ON pb.id = r.paid_by_id
-WHERE r.id = $1`, id).Scan(&re.ID, &re.Frequency, &re.StartDate, &re.Occurrences, &re.AmountPaise,
+WHERE r.id = $1 AND r.account_id = $2`, id, acct).Scan(&re.ID, &re.Frequency, &re.StartDate, &re.Occurrences, &re.AmountPaise,
 		&re.Category.ID, &re.Category.Name, &re.Category.Color, &re.Category.Type, &re.Subcategory.ID, &re.Subcategory.Name,
 		&re.Description, &re.CreatedAt, &re.UpdatedAt,
 		&refs.pmID, &refs.pmType, &refs.pmNick, &refs.pmBank, &refs.pmL4, &refs.payerID, &refs.payerName)
@@ -74,7 +82,7 @@ WHERE r.id = $1`, id).Scan(&re.ID, &re.Frequency, &re.StartDate, &re.Occurrences
 		return nil, mapErr(err)
 	}
 	re.PaymentMethod, re.PaidBy = refs.refs()
-	rows, err := r.pool.Query(ctx, selectExpense+" WHERE e.recurring_expense_id = $1 ORDER BY e.expense_date, e.id", id)
+	rows, err := r.pool.Query(ctx, selectExpense+" WHERE e.recurring_expense_id = $1 AND e.account_id = $2 ORDER BY e.expense_date, e.id", id, acct)
 	if err != nil {
 		return nil, err
 	}
@@ -91,6 +99,10 @@ WHERE r.id = $1`, id).Scan(&re.ID, &re.Frequency, &re.StartDate, &re.Occurrences
 }
 
 func (r *RecurringRepo) Update(ctx context.Context, id int64, in domain.RecurringUpdate, plan domain.ResizePlan) (*domain.RecurringExpense, error) {
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -104,8 +116,8 @@ func (r *RecurringRepo) Update(ctx context.Context, id int64, in domain.Recurrin
 	}
 	tag, err := tx.Exec(ctx, `
 UPDATE recurring_expenses SET payment_method_id=$2, paid_by_id=$3, amount_paise=$4, category_id=$5, subcategory_id=$6,
-       description=$7, occurrences=COALESCE($8, occurrences), updated_at=now() WHERE id=$1`,
-		id, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, newOcc)
+       description=$7, occurrences=COALESCE($8, occurrences), updated_at=now() WHERE id=$1 AND account_id=$9`,
+		id, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, newOcc, acct)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -114,21 +126,21 @@ UPDATE recurring_expenses SET payment_method_id=$2, paid_by_id=$3, amount_paise=
 	}
 	if _, err := tx.Exec(ctx, `
 UPDATE expenses SET payment_method_id=$2, paid_by_id=$3, amount_paise=$4, category_id=$5, subcategory_id=$6,
-       description=$7, updated_at=now() WHERE recurring_expense_id=$1`,
-		id, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description); err != nil {
+       description=$7, updated_at=now() WHERE recurring_expense_id=$1 AND account_id=$8`,
+		id, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, acct); err != nil {
 		return nil, mapErr(err)
 	}
 	if plan.DeleteAfter != nil {
-		if _, err := tx.Exec(ctx, `DELETE FROM expenses WHERE recurring_expense_id=$1 AND expense_date > $2`,
-			id, *plan.DeleteAfter); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM expenses WHERE recurring_expense_id=$1 AND account_id=$3 AND expense_date > $2`,
+			id, *plan.DeleteAfter, acct); err != nil {
 			return nil, err
 		}
 	}
 	for _, d := range plan.AddDates {
 		if _, err := tx.Exec(ctx, `
-INSERT INTO expenses (expense_date, payment_method_id, paid_by_id, amount_paise, category_id, subcategory_id, description, recurring_expense_id)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-			d, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, id); err != nil {
+INSERT INTO expenses (expense_date, payment_method_id, paid_by_id, amount_paise, category_id, subcategory_id, description, recurring_expense_id, account_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+			d, in.PaymentMethodID, in.PaidByID, in.AmountPaise, in.CategoryID, in.SubcategoryID, in.Description, id, acct); err != nil {
 			return nil, mapErr(err)
 		}
 	}
@@ -140,7 +152,11 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
 
 func (r *RecurringRepo) Delete(ctx context.Context, id int64) error {
 	// expenses are removed by ON DELETE CASCADE
-	tag, err := r.pool.Exec(ctx, `DELETE FROM recurring_expenses WHERE id=$1`, id)
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := r.pool.Exec(ctx, `DELETE FROM recurring_expenses WHERE id=$1 AND account_id=$2`, id, acct)
 	if err != nil {
 		return mapErr(err)
 	}

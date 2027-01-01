@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { Signed } from "../test/user";
 import { api, ApiError } from "../api";
 import * as download from "../download";
 import type { ExpensePage } from "../types";
@@ -23,7 +24,7 @@ beforeEach(() => {
   vi.spyOn(download, "saveFile").mockResolvedValue();
 });
 afterEach(() => vi.restoreAllMocks());
-const renderAt = (path: string) => render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>);
+const renderAt = (path: string) => render(<MemoryRouter initialEntries={[path]}><Signed><App /></Signed></MemoryRouter>);
 
 describe("export CSV button", () => {
   it("exports every filtered entry (not just the page) with the current filters", async () => {

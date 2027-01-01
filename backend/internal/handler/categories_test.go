@@ -54,7 +54,7 @@ func (s *stubCats) UpdateSubcategory(_ context.Context, id int64, n string) (*do
 func (s *stubCats) DeleteSubcategory(context.Context, int64) error { return s.err }
 
 func catRouter(s *stubCats) http.Handler {
-	return NewRouter(Deps{Expenses: &fakeExpenses{}, Categories: s})
+	return NewRouter(Deps{Auth: testAuth(), Expenses: &fakeExpenses{}, Categories: s})
 }
 
 func TestCategoryEndpointsSuccess(t *testing.T) {

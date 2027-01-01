@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"moneyball/backend/internal/auth"
 	"moneyball/backend/internal/config"
 	"moneyball/backend/internal/db"
 	"moneyball/backend/internal/handler"
@@ -57,10 +58,23 @@ func run() error {
 		return err
 	}
 
-	if cfg.Auth.Enabled() {
-		logger.Info("basic auth enabled")
+	if os.Getenv("MONEYBALL_AUTH_USERNAME") != "" || os.Getenv("MONEYBALL_AUTH_PASSWORD") != "" {
+		logger.Warn("MONEYBALL_AUTH_USERNAME / MONEYBALL_AUTH_PASSWORD are ignored: HTTP basic auth was replaced by Google sign-in")
+	}
+	var identity auth.IdentityProvider
+	if cfg.Auth.Configured() {
+		identity = auth.NewOIDC(auth.OIDCConfig{
+			Issuer: cfg.Auth.Google.Issuer, ClientID: cfg.Auth.Google.ClientID,
+			ClientSecret: cfg.Auth.Google.ClientSecret, RedirectURL: cfg.Auth.Google.RedirectURL,
+		})
 	} else {
-		logger.Warn("no authentication configured: anyone who can reach this server can read and change the data")
+		logger.Warn("Google sign-in is not configured (auth.google.*): nobody can sign in, so the API serves no data")
+	}
+	if len(cfg.Auth.AdminEmails) == 0 {
+		logger.Warn("no administrators configured (auth.adminEmails): accounts and participants cannot be managed")
+	}
+	if !cfg.Auth.Secure() {
+		logger.Warn("session cookies are not marked Secure: only use this over plain http for local development")
 	}
 	catRepo := repository.NewCategoryRepo(pool)
 	pmRepo := repository.NewPaymentMethodRepo(pool)
@@ -69,14 +83,16 @@ func run() error {
 		Expenses:       service.NewExpenseService(repository.NewExpenseRepo(pool), catRepo, pmRepo, peopleRepo),
 		Categories:     service.NewCategoryService(catRepo),
 		Recurring:      service.NewRecurringService(repository.NewRecurringRepo(pool), catRepo, pmRepo, peopleRepo),
+		Accounts:       service.NewAccountService(repository.NewAccountRepo(pool)),
+		Auth:           auth.NewService(repository.NewSessionRepo(pool), cfg.Auth.AdminEmails, cfg.Auth.SessionTTL),
+		Identity:       identity,
+		CookieSecure:   cfg.Auth.Secure(),
 		Participants:   service.NewParticipantService(peopleRepo),
 		PaymentMethods: service.NewPaymentMethodService(pmRepo, peopleRepo),
 		Pinger:         pool,
 		Logger:         logger,
 		AllowedOrigins: cfg.Server.AllowedOrigins,
 		StaticDir:      cfg.Server.StaticDir,
-		AuthUser:       cfg.Auth.Username,
-		AuthPassword:   cfg.Auth.Password,
 	})
 	srv := &http.Server{
 		Addr: fmt.Sprintf(":%d", cfg.Server.Port), Handler: router,
