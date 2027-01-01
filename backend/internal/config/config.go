@@ -26,6 +26,21 @@ type Server struct {
 	AllowedOrigins []string      `yaml:"allowedOrigins"`
 	// StaticDir, when set, is a built UI served by the API itself (single-container deploys).
 	StaticDir string `yaml:"staticDir"`
+	// TrustedProxyHops is the number of reverse proxies in front of the server (Render and
+	// Fly.io: 1). Used to find the real client address for rate limiting. 0 = none.
+	TrustedProxyHops int `yaml:"trustedProxyHops"`
+	// ClientIPHeader is a header the platform overwrites with the real client address, e.g.
+	// Fly-Client-IP on Fly.io. Wins over TrustedProxyHops when present.
+	ClientIPHeader string    `yaml:"clientIPHeader"`
+	RateLimit      RateLimit `yaml:"rateLimit"`
+}
+
+// RateLimit is requests per minute per client. 0 means "use the default"; a negative value turns
+// that limit off.
+type RateLimit struct {
+	AuthPerMinute   int `yaml:"authPerMinute"`   // sign-in start and callback (default 10)
+	APIPerMinute    int `yaml:"apiPerMinute"`    // every API request (default 300)
+	ExportPerMinute int `yaml:"exportPerMinute"` // CSV export (default 10)
 }
 
 // Auth configures Google sign-in. Secrets belong in the environment, not the file.
@@ -114,6 +129,15 @@ func applyDefaults(c *Config) {
 	if c.Server.WriteTimeout == 0 {
 		c.Server.WriteTimeout = 10 * time.Second
 	}
+	if c.Server.RateLimit.AuthPerMinute == 0 {
+		c.Server.RateLimit.AuthPerMinute = 10
+	}
+	if c.Server.RateLimit.APIPerMinute == 0 {
+		c.Server.RateLimit.APIPerMinute = 300
+	}
+	if c.Server.RateLimit.ExportPerMinute == 0 {
+		c.Server.RateLimit.ExportPerMinute = 10
+	}
 	if c.Database.Port == 0 {
 		c.Database.Port = 5432
 	}
@@ -137,6 +161,9 @@ func applyDefaults(c *Config) {
 func (c *Config) validate() error {
 	if c.Database.Host == "" || c.Database.User == "" || c.Database.Name == "" {
 		return fmt.Errorf("config: database host, user and name are required")
+	}
+	if c.Server.TrustedProxyHops < 0 {
+		return fmt.Errorf("config: server.trustedProxyHops must not be negative")
 	}
 	g := c.Auth.Google
 	if any := g.ClientID != "" || g.ClientSecret != "" || g.RedirectURL != ""; any && !c.Auth.Configured() {
@@ -175,6 +202,11 @@ func applyEnv(c *Config) {
 	num("PORT", &c.Server.Port) // set by hosting platforms such as Render; MONEYBALL_SERVER_PORT wins
 	num("MONEYBALL_SERVER_PORT", &c.Server.Port)
 	str("MONEYBALL_SERVER_STATICDIR", &c.Server.StaticDir)
+	num("MONEYBALL_SERVER_TRUSTEDPROXYHOPS", &c.Server.TrustedProxyHops)
+	str("MONEYBALL_SERVER_CLIENTIPHEADER", &c.Server.ClientIPHeader)
+	num("MONEYBALL_SERVER_RATELIMIT_AUTHPERMINUTE", &c.Server.RateLimit.AuthPerMinute)
+	num("MONEYBALL_SERVER_RATELIMIT_APIPERMINUTE", &c.Server.RateLimit.APIPerMinute)
+	num("MONEYBALL_SERVER_RATELIMIT_EXPORTPERMINUTE", &c.Server.RateLimit.ExportPerMinute)
 	// comma-separated list, e.g. "http://localhost:5173" when the UI is served from another origin
 	if v := os.Getenv("MONEYBALL_SERVER_ALLOWEDORIGINS"); v != "" {
 		c.Server.AllowedOrigins = nil

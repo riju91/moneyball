@@ -34,6 +34,8 @@ type Deps struct {
 	AllowedOrigins []string
 	// StaticDir serves a built UI (with SPA fallback) for every non-API route when set.
 	StaticDir string
+	// Limits are the per-client rate limits; the zero value turns them all off.
+	Limits Limits
 }
 
 type Handler struct{ Deps }
@@ -45,18 +47,23 @@ func NewRouter(d Deps) http.Handler {
 	}
 	h := &Handler{d}
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
+	// note: no middleware.RealIP, it trusts X-Forwarded-For from anyone; see clientKey
+	r.Use(middleware.RequestID, middleware.Recoverer)
 	r.Use(h.requestLog, h.securityHeaders, cors(d.AllowedOrigins))
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
 	r.Get("/readyz", h.ready)
 
-	r.Route("/api/v1", func(r chi.Router) {
-		r.Use(csrf)
+	apiLimit := h.limit(newLimiterIf(d.Limits.APIPerMinute))
+	authLimit := h.limit(newLimiterIf(d.Limits.AuthPerMinute))
+	exportLimit := h.limit(newLimiterIf(d.Limits.ExportPerMinute))
 
-		// sign-in: open to everyone
-		r.Get("/auth/google/login", h.googleLogin)
-		r.Get("/auth/google/callback", h.googleCallback)
+	r.Route("/api/v1", func(r chi.Router) {
+		r.Use(apiLimit, csrf)
+
+		// sign-in: open to everyone. The two calls that involve Google are limited harder.
+		r.With(authLimit).Get("/auth/google/login", h.googleLogin)
+		r.With(authLimit).Get("/auth/google/callback", h.googleCallback)
 		r.Get("/auth/me", h.me)
 		r.Post("/auth/logout", h.logout)
 
@@ -79,7 +86,7 @@ func NewRouter(d Deps) http.Handler {
 				r.Use(requireAccount)
 				r.Route("/expenses", func(r chi.Router) {
 					r.Get("/", h.listExpenses)
-					r.Get("/export", h.exportExpenses)
+					r.With(exportLimit).Get("/export", h.exportExpenses)
 					r.Post("/", h.createExpense)
 					r.Get("/{id}", h.getExpense)
 					r.Put("/{id}", h.updateExpense)

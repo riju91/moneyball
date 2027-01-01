@@ -1,4 +1,4 @@
-.PHONY: help dev run-idp run-backend run-ui psql check-ports db-up db-down db-local test test-unit test-integration test-ui build docker docker-single
+.PHONY: help dev dev-google run-idp run-backend run-ui psql check-ports db-up db-down db-local test test-unit test-integration test-ui build docker docker-single
 .DEFAULT_GOAL := help
 
 # Homebrew's Go, Node and (keg-only) PostgreSQL, so `make` works without editing your PATH
@@ -16,7 +16,7 @@ ADMIN_ENV   := $(if $(ADMIN_EMAIL),MONEYBALL_AUTH_ADMINEMAILS=$(ADMIN_EMAIL),)
 ADMIN_SHOWN := $(if $(ADMIN_EMAIL),$(ADMIN_EMAIL),admin@example.com (placeholder from config.local.yaml))
 
 help:             ## Show this list
-	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  make %-18s %s\n", $$1, $$2}'
+	@grep -h -E '^[a-zA-Z_-]+:.*## ' Makefile | awk 'BEGIN {FS = ":.*## "} {printf "  make %-18s %s\n", $$1, $$2}'
 
 # ---- run everything locally ----
 dev: check-ports  ## Start fake Google + API + UI together (Ctrl-C stops all)
@@ -29,6 +29,31 @@ dev: check-ports  ## Start fake Google + API + UI together (Ctrl-C stops all)
 	@trap 'kill 0' INT TERM EXIT; \
 	  (cd backend && go run ./cmd/devoidc) & \
 	  (cd backend && $(ADMIN_ENV) MONEYBALL_SERVER_PORT=$(BACKEND_PORT) go run ./cmd/server --config config/config.local.yaml) & \
+	  (cd ui && VITE_API_TARGET=http://localhost:$(BACKEND_PORT) npm run dev -- --port $(UI_PORT) --strictPort) & \
+	  wait
+
+# Real Google sign-in locally. Put your OAuth client in .env.local (gitignored):
+#   GOOGLE_CLIENT_ID=...   GOOGLE_CLIENT_SECRET=...   ADMIN_EMAIL=you@example.com
+# and add http://localhost:$(UI_PORT)/api/v1/auth/google/callback as an authorized redirect URI in Google Cloud.
+GOOGLE_ENV := MONEYBALL_AUTH_GOOGLE_ISSUER=https://accounts.google.com \
+  MONEYBALL_AUTH_GOOGLE_CLIENTID='$(GOOGLE_CLIENT_ID)' MONEYBALL_AUTH_GOOGLE_CLIENTSECRET='$(GOOGLE_CLIENT_SECRET)' \
+  MONEYBALL_AUTH_GOOGLE_REDIRECTURL=http://localhost:$(UI_PORT)/api/v1/auth/google/callback
+
+dev-google:       ## Like `dev`, but with real Google sign-in (needs GOOGLE_CLIENT_ID/SECRET, ADMIN_EMAIL in .env.local)
+	@[ -n "$(GOOGLE_CLIENT_ID)" ] && [ -n "$(GOOGLE_CLIENT_SECRET)" ] || { \
+	  echo "Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env.local (see README: Real Google sign-in locally)"; exit 1; }
+	@[ -n "$(ADMIN_EMAIL)" ] || { echo "Set ADMIN_EMAIL in .env.local: the Google address that should be the administrator"; exit 1; }
+	@for p in $(BACKEND_PORT) $(UI_PORT); do \
+	  if lsof -nP -iTCP:$$p -sTCP:LISTEN >/dev/null 2>&1; then \
+	    echo "Port $$p is already in use. Stop that program, or pick another port, e.g. make dev-google BACKEND_PORT=18080"; exit 1; fi; done
+	@cd ui && [ -d node_modules ] || npm install
+	@echo ""
+	@echo "  Open     http://localhost:$(UI_PORT)   (sign in with your real Google account)"
+	@echo "  API      http://localhost:$(BACKEND_PORT)"
+	@echo "  Admin    $(ADMIN_EMAIL)"
+	@echo ""
+	@trap 'kill 0' INT TERM EXIT; \
+	  (cd backend && $(ADMIN_ENV) $(GOOGLE_ENV) MONEYBALL_SERVER_PORT=$(BACKEND_PORT) go run ./cmd/server --config config/config.local.yaml) & \
 	  (cd ui && VITE_API_TARGET=http://localhost:$(BACKEND_PORT) npm run dev -- --port $(UI_PORT) --strictPort) & \
 	  wait
 

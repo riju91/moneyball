@@ -8,13 +8,134 @@ ui/        React app
 deploy/k8s Kubernetes manifests
 ```
 
+## Contents
+
+- [Run locally](#run-locally) (Makefile commands)
+- [Production guide: Aiven + Google + Render](#production-guide-aiven-postgres--google-sign-in--render) (step by step, with every environment variable explained)
+- [Configuration](#configuration), [Tests](#tests), [API](#api-prefix-apiv1)
+- [Accounts and Google sign-in](#accounts-and-google-sign-in), [Rate limiting](#rate-limiting)
+
 ## Run locally
 
-1. **Postgres** – either use a local install: `make db-local` (creates role `moneyball`, databases `moneyball` and `moneyball_test`; set `PSQL=/path/to/psql` if not on PATH), or Docker: `make db-up`.
-2. **Everything at once**: `make dev` starts the fake Google sign-in, the API and the UI together (Ctrl-C stops all three). Open http://localhost:5173. The API applies migrations on start. `make help` lists every target.
-   - Your own administrator email: put `ADMIN_EMAIL=you@example.com` in a file called `.env.local` (gitignored), or run `make dev ADMIN_EMAIL=you@example.com`. Without it the administrator is `admin@example.com`.
-   - Ports are `BACKEND_PORT` (8080), `UI_PORT` (5173) and `IDP_PORT` (9099). If one is busy, `make dev` says so; pick another with e.g. `make dev BACKEND_PORT=18080`.
-   - One piece at a time: `make run-idp`, `make run-backend`, `make run-ui`. `make psql` opens the local database.
+**You need:** Go 1.25 or newer, Node 22 or newer, PostgreSQL 16 (a local install or Docker), and `make`. On macOS with Homebrew the Makefile finds Go, Node and PostgreSQL itself.
+
+**Steps**
+1. **Database.** Either use a local PostgreSQL install, or Docker:
+   ```bash
+   make db-local   # local install: creates role "moneyball" and databases "moneyball" and "moneyball_test" (set PSQL=/path/to/psql if psql is not on PATH)
+   make db-up      # or: PostgreSQL in Docker through docker-compose (make db-down stops it)
+   ```
+2. **Start everything.**
+   ```bash
+   make dev
+   ```
+   This starts a fake Google sign-in, the API and the UI together. Open http://localhost:5173, click *Continue with Google*, type any email on the fake sign-in page and click *Sign in*. Ctrl-C stops all three. The API applies the database migrations itself on start.
+3. **Become an administrator.** Locally the administrator email is `admin@example.com`. To use your own, put `ADMIN_EMAIL=you@example.com` in a file called `.env.local` in the repo root (gitignored), or run `make dev ADMIN_EMAIL=you@example.com`.
+4. **Let a person sign in.** Only administrators and participants can sign in. As an administrator open the account, go to *Participants*, and set each participant's email. Then sign in with that email on the fake sign-in page to see their view.
+
+**Makefile commands** (`make help` prints this list)
+
+| Command | What it does |
+|---|---|
+| `make dev` | fake Google + API + UI together, Ctrl-C stops all |
+| `make dev-google` | the same but with **real** Google sign-in (see [Real Google sign-in locally](#real-google-sign-in-locally)) |
+| `make run-idp` / `make run-backend` / `make run-ui` | run just one piece (the fake Google, the API with the local config, or the UI dev server) |
+| `make psql` | open `psql` on the local dev database |
+| `make db-local` / `make db-up` / `make db-down` | create the local databases / start / stop PostgreSQL in Docker |
+| `make test`, `make test-unit`, `make test-integration`, `make test-ui` | all tests, or one suite (integration tests need PostgreSQL and the `moneyball_test` database) |
+| `make build` | build the API binary and the UI |
+| `make docker` / `make docker-single` | separate backend and UI images / the single image Render and Fly.io build |
+
+**Settings:** the ports are `BACKEND_PORT` (8080), `UI_PORT` (5173) and `IDP_PORT` (9099), and `make dev` stops with a message if one is busy. Pick another with e.g. `make dev BACKEND_PORT=18080`. Keep the UI on 5173 when you use real Google sign-in, because the redirect address is fixed to that port. Personal settings (`ADMIN_EMAIL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) go in `.env.local`, never in git.
+
+## Production guide: Aiven Postgres + Google sign-in + Render
+
+Do the three parts in this order: the database first (Part 1), then the Google client (Part 2, which needs your Render web address), then Render itself (Part 3). Part 4 is the first sign-in.
+
+### Part 1. PostgreSQL on Aiven
+
+1. Create an account at https://aiven.io and choose *Create service* → **PostgreSQL**. Pick a cloud, a region close to your Render region (for speed), and a plan (the free plan is enough for one household).
+2. Wait until the service shows *Running*. On its *Overview* page, copy these values, which map onto Render environment variables:
+
+   | Aiven shows | Render variable |
+   |---|---|
+   | Host | `MONEYBALL_DATABASE_HOST` |
+   | Port (not 5432, for example 26978) | `MONEYBALL_DATABASE_PORT` |
+   | User (default `avnadmin`) | `MONEYBALL_DATABASE_USER` |
+   | Password | `MONEYBALL_DATABASE_PASSWORD` |
+   | Database name (default `defaultdb`) | `MONEYBALL_DATABASE_NAME` |
+
+   The connection needs TLS: `MONEYBALL_DATABASE_SSLMODE=require`, which `render.yaml` already sets.
+3. **Network access.** In the service's *Allowed IP addresses* (or *Network access*), make sure Render can reach it. Render's free instances have changing outbound addresses, so the list may have to stay open (`0.0.0.0/0`). The connection is still protected by TLS and the password, so keep that password strong and private. On a paid Render plan with fixed addresses you can restrict the list to them.
+4. **Tables.** You do not create any. The app applies its migrations on every start, so the first deploy creates all tables (empty, with no categories or participants).
+5. **Backups:** keep Aiven's backups on. Deleting an account in the app is permanent.
+6. To look inside the database from your computer, use the *Connection information* and `psql "postgres://USER:PASSWORD@HOST:PORT/defaultdb?sslmode=require"`. Never commit that address or password.
+
+### Part 2. Google sign-in
+
+There are no passwords in this app: people sign in with Google, and only an administrator's or a participant's email is let in.
+
+1. Open https://console.cloud.google.com and create a project (for example "Moneyball").
+2. **APIs & Services → OAuth consent screen** (or *Google Auth Platform*). Choose *External*, give it an app name and your email, and save. The scopes needed are `openid`, `email` and `profile`, which are the defaults.
+3. **Publishing status.** While the app is in *Testing*, only the Google addresses you list under *Test users* can sign in. Add every person who will use it (the administrators and all participants). Alternatively, choose *Publish app*. Because only basic scopes are used, Google does not need to review it.
+4. **Credentials → Create credentials → OAuth client ID**, type **Web application**. Under *Authorized redirect URIs* add exactly:
+   - `https://YOUR-APP.onrender.com/api/v1/auth/google/callback` (your real Render address, with `https` and no trailing slash)
+   - `http://localhost:5173/api/v1/auth/google/callback` (only if you also want real Google sign-in locally)
+5. Copy the **Client ID** and **Client secret**. They go into Render as environment variables (Part 3) and never into git.
+6. If you do not know your Render address yet, create the Render service first (Part 3), read its `onrender.com` address from the dashboard, then come back and add the redirect URI. You can also choose the service name in `render.yaml` yourself (`moneyball` gives `moneyball.onrender.com`, unless that name is taken).
+
+### Part 3. Deploy on Render
+
+1. Push this repository to GitHub.
+2. In the Render dashboard choose **New → Blueprint** and select the repository. Render reads `render.yaml`, which defines one Docker web service (the API serves the built UI itself, so there is one service and one address) and asks you for every value marked `sync: false`.
+3. Fill in the environment variables:
+
+   | Variable | Value and meaning |
+   |---|---|
+   | `MONEYBALL_DATABASE_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_NAME` | from Aiven (Part 1) |
+   | `MONEYBALL_DATABASE_SSLMODE` | `require`, already set in `render.yaml`. Aiven refuses unencrypted connections. |
+   | `MONEYBALL_AUTH_GOOGLE_CLIENTID` | the Client ID from Google (Part 2). Without the three Google values nobody can sign in. |
+   | `MONEYBALL_AUTH_GOOGLE_CLIENTSECRET` | the Client secret from Google |
+   | `MONEYBALL_AUTH_GOOGLE_REDIRECTURL` | `https://YOUR-APP.onrender.com/api/v1/auth/google/callback`. It must match the redirect URI in Google character for character. |
+   | `MONEYBALL_AUTH_ADMINEMAILS` | comma-separated Google emails of the administrators, for example `me@gmail.com,other@gmail.com`. Administrators create accounts and add participants. |
+   | `MONEYBALL_SERVER_TRUSTEDPROXYHOPS` | `1`, already set in `render.yaml`. Render has one proxy in front of the app. It lets the rate limits tell visitors apart, and forged `X-Forwarded-For` values cannot dodge them. See [Rate limiting](#rate-limiting). |
+   | `MONEYBALL_AUTH_SESSIONTTL` | optional. How long a sign-in lasts. The default is `168h` (7 days). |
+   | `MONEYBALL_AUTH_COOKIESECURE` | optional. The default `true` is right for https. Only set `false` for plain-http local work. |
+   | `MONEYBALL_SERVER_RATELIMIT_AUTHPERMINUTE`, `_APIPERMINUTE`, `_EXPORTPERMINUTE` | optional. Request limits per visitor. Defaults 10, 300 and 10. A negative value turns one off. |
+   | `MONEYBALL_LOG_LEVEL` | optional: `debug`, `info` (default), `warn` or `error` |
+   | `PORT` | set by Render. The server listens on it automatically. |
+
+   `MONEYBALL_AUTH_USERNAME` and `MONEYBALL_AUTH_PASSWORD` from older versions are ignored (HTTP basic auth was replaced by Google sign-in), and the server logs a warning if they are still set.
+4. Click **Apply**. Render builds the Docker image and starts it. In the service's *Logs* you should see the migrations run and the server listening. The health check is `/readyz`, which answers only when the database is reachable.
+5. **Free plan:** the service sleeps when idle, and the first request after a pause can take up to a minute. Change `plan: free` to `starter` in `render.yaml` to keep it awake. With `autoDeploy: true` every push to `main` redeploys.
+6. Changing a variable later: Render → the service → *Environment*, edit, and it redeploys. `render.yaml` only supplies values when the Blueprint is first created, so later changes to that file do not update an existing service's variables.
+
+### Part 4. First sign-in and checks
+
+1. Open `https://YOUR-APP.onrender.com` and click *Continue with Google*. Sign in with an address listed in `MONEYBALL_AUTH_ADMINEMAILS`.
+2. As an administrator you land on *Accounts*. Create an account (or open an existing one), add its categories and payment methods, and on *Participants* add each person with their Google email. They can sign in as soon as their email is saved.
+3. Quick checks from a terminal:
+   ```bash
+   curl -i https://YOUR-APP.onrender.com/healthz    # 200 = the server is up
+   curl -i https://YOUR-APP.onrender.com/readyz     # 200 = the database is reachable; 503 = check the Aiven values and network access
+   curl -s -o /dev/null -w "%{http_code}\n" https://YOUR-APP.onrender.com/api/v1/categories   # 401 when not signed in
+   ```
+
+**If something fails**
+
+| Symptom | Likely cause |
+|---|---|
+| Google shows `redirect_uri_mismatch` | the redirect URI in Google and `MONEYBALL_AUTH_GOOGLE_REDIRECTURL` differ (check `https`, the host and the path) |
+| Google says "access blocked" or "access denied" | the app is in *Testing* and that address is not a test user |
+| "This Google account has not been added to Moneyball" | the email is not an administrator email or a participant's email. Fix it in Render or on the *Participants* page. |
+| "Google sign-in has not been set up on this server" | one of the three Google variables is missing |
+| `/readyz` returns 503, or the logs show a database error | wrong host, port, user, password or database name, or Aiven's network access is blocking Render |
+| The page loads but sign-in loops back | usually a wrong client secret; check the service logs |
+| 429 "too many requests" for everyone at once | visitors share one rate-limit bucket: check `MONEYBALL_SERVER_TRUSTEDPROXYHOPS` |
+
+**Security notes:** turn on two-step verification for Google, GitHub, Render and Aiven. Whoever controls the Render variables controls who is an administrator. If a database password was ever shared anywhere, rotate it in Aiven and update `MONEYBALL_DATABASE_PASSWORD` in Render.
+
+Fly.io and Kubernetes are covered further down.
 
 ## Configuration
 
@@ -47,6 +168,8 @@ The **Analytics** page (`/analytics`) shows the savings totals and charts for th
 The UI is responsive: on phones the expense list becomes cards, the filters collapse and the nav scrolls sideways (see spec §20).
 
 ## Deploy on Render or Fly.io (single container)
+
+For Render, follow the [step-by-step production guide](#production-guide-aiven-postgres--google-sign-in--render) above. This section is the short reference, plus Fly.io.
 
 The root `Dockerfile` builds the React UI and the Go API into **one image**: the API serves the UI itself (`MONEYBALL_SERVER_STATICDIR`), so there is one service, one domain and no CORS. It listens on `$PORT` (Render sets it) or `MONEYBALL_SERVER_PORT`. Migrations run on start.
 
@@ -88,7 +211,37 @@ Sign-in is Google OpenID Connect (authorization-code flow with PKCE, state and n
 make dev    # fake Google on http://127.0.0.1:9099 (pick any email) + API + UI
 ```
 The same thing by hand: `go run ./cmd/devoidc`, `go run ./cmd/server --config config/config.local.yaml` (both in `backend/`) and `npm run dev` (in `ui/`).
-Sign in with `admin@example.com` (the placeholder administrator in `config.local.yaml`; override with `MONEYBALL_AUTH_ADMINEMAILS=you@example.com`) or with the email of a participant. The fake provider is not part of the server binary or the Docker image.
+Sign in with `admin@example.com` (the placeholder administrator in `config.local.yaml`; override with `ADMIN_EMAIL=...` in `.env.local`) or with the email of a participant. The fake provider is not part of the server binary or the Docker image.
+
+### Real Google sign-in locally
+
+1. In Google Cloud Console, open your OAuth client (Credentials → your *Web application* client, or create one as above) and add the authorized redirect URI `http://localhost:5173/api/v1/auth/google/callback`. While the consent screen is in *Testing*, add your Google address under *Test users*.
+2. Put the client in `.env.local` in the repo root (gitignored, never commit it):
+   ```
+   GOOGLE_CLIENT_ID=...apps.googleusercontent.com
+   GOOGLE_CLIENT_SECRET=...
+   ADMIN_EMAIL=you@gmail.com
+   ```
+3. `make dev-google`, open http://localhost:5173 and click *Continue with Google*. This is `make dev` without the fake provider. Only addresses that are an administrator or a participant's email can sign in.
+
+## Rate limiting
+
+Per client address, in memory (each server instance counts on its own), answered with `429` and a `Retry-After` header:
+
+| Setting | Default | Covers |
+|---|---|---|
+| `MONEYBALL_SERVER_RATELIMIT_AUTHPERMINUTE` | 10 | the two sign-in endpoints that call Google |
+| `MONEYBALL_SERVER_RATELIMIT_APIPERMINUTE` | 300 | every API request (a page load is about 6) |
+| `MONEYBALL_SERVER_RATELIMIT_EXPORTPERMINUTE` | 10 | CSV export |
+
+Each limit allows a short burst (a third of the per-minute rate, at least 5). A negative value turns that limit off. `/healthz`, `/readyz` and the app files are never limited.
+
+**Which address counts as "the client"** matters: behind a hosting proxy the TCP peer is the proxy itself, and `X-Forwarded-For` is only trustworthy for the entries the platform wrote. So the server never believes that header on its own:
+- `MONEYBALL_SERVER_TRUSTEDPROXYHOPS=N`: the number of proxies in front of the app. The address N entries from the right of `X-Forwarded-For` is used. It is set to `1` in `render.yaml`. `0` (the default) ignores the header.
+- `MONEYBALL_SERVER_CLIENTIPHEADER=Fly-Client-IP`: a header the platform overwrites with the real client address. It is set in `fly.toml` and wins over the hops setting. Only use it where the platform really overwrites the header.
+- If neither is set on Render or Fly.io, the server logs a warning at start-up, and all visitors then share one bucket.
+
+**Checking it on Render** (its forwarding layout is not documented, so verify): open the site from two different networks, for example your laptop and your phone on mobile data. Use up one network's allowance by reloading the sign-in page about 15 times until it answers 429. The other network must still load normally. If both are refused together, visitors share a bucket: raise the limits or change the hops setting.
 
 ## Production database config (local only)
 

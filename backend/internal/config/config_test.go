@@ -123,3 +123,53 @@ func TestAllowedOriginsFromEnv(t *testing.T) {
 		t.Errorf("env should replace the file list (was %d entries): %v", before, got)
 	}
 }
+
+func TestRateLimitDefaults(t *testing.T) {
+	c, err := Parse([]byte(sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rl := c.Server.RateLimit
+	if rl.AuthPerMinute != 10 || rl.APIPerMinute != 300 || rl.ExportPerMinute != 10 || c.Server.TrustedProxyHops != 0 {
+		t.Errorf("defaults: %+v hops=%d", rl, c.Server.TrustedProxyHops)
+	}
+}
+
+func TestRateLimitFromFileAndEnv(t *testing.T) {
+	c, err := Parse([]byte(`
+server:
+  port: 9000
+  trustedProxyHops: 2
+  clientIPHeader: Fly-Client-IP
+  rateLimit: {authPerMinute: 3, apiPerMinute: 120, exportPerMinute: -1}
+database: {host: h, user: u, password: p, name: n}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rl := c.Server.RateLimit
+	if rl.AuthPerMinute != 3 || rl.APIPerMinute != 120 || rl.ExportPerMinute != -1 || c.Server.TrustedProxyHops != 2 || c.Server.ClientIPHeader != "Fly-Client-IP" {
+		t.Errorf("from file: %+v hops=%d", rl, c.Server.TrustedProxyHops)
+	}
+	t.Setenv("MONEYBALL_SERVER_TRUSTEDPROXYHOPS", "1")
+	t.Setenv("MONEYBALL_SERVER_RATELIMIT_APIPERMINUTE", "600")
+	t.Setenv("MONEYBALL_SERVER_RATELIMIT_AUTHPERMINUTE", "-1")
+	c, err = Parse([]byte(sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rl = c.Server.RateLimit
+	if c.Server.TrustedProxyHops != 1 || rl.APIPerMinute != 600 || rl.AuthPerMinute != -1 || rl.ExportPerMinute != 10 {
+		t.Errorf("from env: %+v hops=%d", rl, c.Server.TrustedProxyHops)
+	}
+}
+
+func TestNegativeProxyHopsRejected(t *testing.T) {
+	_, err := Parse([]byte(`
+server: {trustedProxyHops: -1}
+database: {host: h, user: u, password: p, name: n}
+`))
+	if err == nil || !strings.Contains(err.Error(), "trustedProxyHops") {
+		t.Errorf("want a trustedProxyHops error, got %v", err)
+	}
+}

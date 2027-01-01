@@ -17,6 +17,9 @@ services:
       - { key: MONEYBALL_DATABASE_PASSWORD, sync: false }
       - { key: MONEYBALL_DATABASE_NAME, sync: false }
       - { key: MONEYBALL_DATABASE_SSLMODE, value: require }
+      # rate limits: count the last X-Forwarded-For entry, the one Render's own proxy wrote (a visitor
+      # cannot forge it). If visitors turn out to share a limit, see README: Rate limiting.
+      - { key: MONEYBALL_SERVER_TRUSTEDPROXYHOPS, value: "1" }
       # sign-in with Google (see README: Google sign-in). The redirect URL is
       # https://<your-app>.onrender.com/api/v1/auth/google/callback
       - { key: MONEYBALL_AUTH_GOOGLE_CLIENTID, sync: false }

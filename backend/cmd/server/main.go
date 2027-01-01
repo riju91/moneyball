@@ -79,6 +79,9 @@ func run() error {
 	catRepo := repository.NewCategoryRepo(pool)
 	pmRepo := repository.NewPaymentMethodRepo(pool)
 	peopleRepo := repository.NewParticipantRepo(pool)
+	if cfg.Server.TrustedProxyHops == 0 && cfg.Server.ClientIPHeader == "" && (os.Getenv("RENDER") != "" || os.Getenv("FLY_APP_NAME") != "") {
+		logger.Warn("running behind a hosting proxy but neither server.trustedProxyHops nor server.clientIPHeader is set: every visitor looks like the proxy and shares one rate-limit bucket (Render: MONEYBALL_SERVER_TRUSTEDPROXYHOPS=1, Fly.io: MONEYBALL_SERVER_CLIENTIPHEADER=Fly-Client-IP)")
+	}
 	router := handler.NewRouter(handler.Deps{
 		Expenses:       service.NewExpenseService(repository.NewExpenseRepo(pool), catRepo, pmRepo, peopleRepo),
 		Categories:     service.NewCategoryService(catRepo),
@@ -93,6 +96,13 @@ func run() error {
 		Logger:         logger,
 		AllowedOrigins: cfg.Server.AllowedOrigins,
 		StaticDir:      cfg.Server.StaticDir,
+		Limits: handler.Limits{
+			AuthPerMinute:    max(cfg.Server.RateLimit.AuthPerMinute, 0), // negative in the config = off
+			APIPerMinute:     max(cfg.Server.RateLimit.APIPerMinute, 0),
+			ExportPerMinute:  max(cfg.Server.RateLimit.ExportPerMinute, 0),
+			TrustedProxyHops: cfg.Server.TrustedProxyHops,
+			ClientIPHeader:   cfg.Server.ClientIPHeader,
+		},
 	})
 	srv := &http.Server{
 		Addr: fmt.Sprintf(":%d", cfg.Server.Port), Handler: router,

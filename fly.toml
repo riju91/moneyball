@@ -15,6 +15,7 @@ primary_region = "sin"     # pick the region closest to your Aiven database
 [env]
   MONEYBALL_SERVER_PORT = "8080"
   MONEYBALL_DATABASE_SSLMODE = "require"
+  MONEYBALL_SERVER_CLIENTIPHEADER = "Fly-Client-IP"   # Fly overwrites it with the real client address; lets rate limits tell visitors apart
 
 [http_service]
   internal_port = 8080
