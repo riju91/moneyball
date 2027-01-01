@@ -41,6 +41,7 @@ deploy/k8s Kubernetes manifests
 | `make dev-google` | the same but with **real** Google sign-in (see [Real Google sign-in locally](#real-google-sign-in-locally)) |
 | `make run-idp` / `make run-backend` / `make run-ui` | run just one piece (the fake Google, the API with the local config, or the UI dev server) |
 | `make psql` | open `psql` on the local dev database |
+| `make seed-demo` | fill a demo account (`ACCOUNT_ID=2` by default) of the **local** database with 12 months of sample income, expenses and investments so the charts have something to show. It refuses to touch an account that already has data unless you add `RESET=1`, which replaces that account's entries, payment methods and categories. Never run it against production. |
 | `make db-local` / `make db-up` / `make db-down` | create the local databases / start / stop PostgreSQL in Docker |
 | `make test`, `make test-unit`, `make test-integration`, `make test-ui` | all tests, or one suite (integration tests need PostgreSQL and the `moneyball_test` database) |
 | `make build` | build the API binary and the UI |

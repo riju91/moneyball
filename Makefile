@@ -1,4 +1,4 @@
-.PHONY: help dev dev-google run-idp run-backend run-ui psql check-ports db-up db-down db-local test test-unit test-integration test-ui build docker docker-single
+.PHONY: help dev dev-google run-idp run-backend run-ui psql seed-demo check-ports db-up db-down db-local test test-unit test-integration test-ui build docker docker-single
 .DEFAULT_GOAL := help
 
 # Homebrew's Go, Node and (keg-only) PostgreSQL, so `make` works without editing your PATH
@@ -71,6 +71,9 @@ run-ui:           ## Only the UI dev server
 	cd ui && VITE_API_TARGET=http://localhost:$(BACKEND_PORT) npm run dev -- --port $(UI_PORT) --strictPort
 psql:             ## Open psql on the local dev database
 	psql "$(LOCAL_DB)"
+
+seed-demo:        ## Fill a demo account (ACCOUNT_ID=2) of the LOCAL db with a year of sample data for the charts (RESET=1 replaces it)
+	psql "$(LOCAL_DB)" -v ON_ERROR_STOP=1 -v account_id=$(or $(ACCOUNT_ID),2) -v reset=$(or $(RESET),0) -f scripts/seed-demo.sql
 
 # ---- database ----
 db-up:            ## Postgres via docker-compose
