@@ -7,3 +7,6 @@ backend/config/config.secret.yaml
 
 # personal local settings for the Makefile (e.g. ADMIN_EMAIL)
 .env.local
+
+# the recorded product demo (large binary, not for git)
+/demo-video/
