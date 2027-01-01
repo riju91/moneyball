@@ -187,6 +187,10 @@ func (h *Handler) createDraftFromKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.APIKeyID = &key.KeyID
+	// the key's participant is the payer unless the sender names one itself
+	if in.PaidByID == nil && strings.TrimSpace(in.PaidBy) == "" {
+		in.PaidByID = key.ParticipantID
+	}
 	if strings.TrimSpace(in.Source) == "" {
 		in.Source = key.Name // external ids are unique per source, and a key is its own source by default
 	}
@@ -305,7 +309,8 @@ func (h *Handler) approveDraft(w http.ResponseWriter, r *http.Request) {
 // ---- administrators: API keys ----
 
 type apiKeyRequest struct {
-	Name string `json:"name"`
+	Name          string `json:"name"`
+	ParticipantID *int64 `json:"participantId"`
 }
 
 type apiKeyResponse struct {
@@ -315,10 +320,13 @@ type apiKeyResponse struct {
 	CreatedBy  string     `json:"createdBy"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	LastUsedAt *time.Time `json:"lastUsedAt"`
+	// the participant the key's drafts are paid by; null and "" when it has none
+	ParticipantID   *int64 `json:"participantId"`
+	ParticipantName string `json:"participantName"`
 }
 
 func toAPIKeyResponse(k *domain.APIKey) apiKeyResponse {
-	return apiKeyResponse{k.ID, k.Name, k.Prefix, k.CreatedBy, k.CreatedAt, k.LastUsedAt}
+	return apiKeyResponse{k.ID, k.Name, k.Prefix, k.CreatedBy, k.CreatedAt, k.LastUsedAt, k.ParticipantID, k.ParticipantName}
 }
 
 func (h *Handler) listAPIKeys(w http.ResponseWriter, r *http.Request) {
@@ -340,7 +348,7 @@ func (h *Handler) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, _ := domain.PrincipalFrom(r.Context())
-	key, secret, err := h.APIKeys.Create(r.Context(), req.Name, p.Email)
+	key, secret, err := h.APIKeys.Create(r.Context(), req.Name, p.Email, req.ParticipantID)
 	if err != nil {
 		writeError(w, h.Logger, err)
 		return

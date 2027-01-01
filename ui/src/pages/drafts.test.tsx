@@ -301,7 +301,7 @@ describe("draft review page", () => {
 
 const key = (over: Partial<ApiKey> = {}): ApiKey => ({
   id: 1, name: "SMS reader", prefix: "mb_AbCdEf", createdBy: "admin@example.com", createdAt: "2027-01-02T10:00:00Z",
-  lastUsedAt: null, ...over,
+  lastUsedAt: null, participantId: null, participantName: "", ...over,
 });
 
 describe("API keys page", () => {
@@ -326,7 +326,7 @@ describe("API keys page", () => {
     await screen.findByText("No keys yet.");
     await userEvent.type(screen.getByLabelText("New key"), "  SMS reader ");
     await userEvent.click(screen.getByRole("button", { name: "Create key" }));
-    await waitFor(() => expect(create).toHaveBeenCalledWith("SMS reader"));
+    await waitFor(() => expect(create).toHaveBeenCalledWith("SMS reader", null));
     expect(await screen.findByTestId("api-secret")).toHaveTextContent("mb_the-whole-secret");
     expect(screen.getByText(/It will not be shown again/)).toBeInTheDocument();
     expect(screen.getByText(/Authorization: Bearer mb_the-whole-secret/)).toBeInTheDocument();
@@ -381,5 +381,50 @@ describe("API keys page", () => {
     expect(await screen.findByText(/Only an administrator can manage API keys/)).toBeInTheDocument();
     expect(keys).not.toHaveBeenCalled();
     expect(screen.queryByLabelText("New key")).toBeNull();
+  });
+});
+
+describe("API key participant", () => {
+  it("offers the account's participants and sends the one chosen", async () => {
+    vi.spyOn(api, "apiKeys").mockResolvedValue([]);
+    const create = vi.spyOn(api, "createApiKey").mockResolvedValue({ ...key({ participantId: people[1].id, participantName: people[1].name }), secret: "mb_x" });
+    renderAt("/api-keys");
+    await screen.findByText("No keys yet.");
+    const box = screen.getByLabelText("Paid by");
+    expect(within(box).getAllByRole("option").map((o) => o.textContent)).toEqual(["Nobody (decided at review)", ...people.map((p) => p.name)]);
+    expect(box).toHaveValue(""); // nobody unless chosen
+    await userEvent.type(screen.getByLabelText("New key"), "Maddy phone");
+    await userEvent.selectOptions(box, people[1].name);
+    await userEvent.click(screen.getByRole("button", { name: "Create key" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith("Maddy phone", people[1].id));
+    await waitFor(() => expect(screen.getByLabelText("Paid by")).toHaveValue("")); // ready for the next key
+  });
+
+  it("creates a key with nobody when none is chosen", async () => {
+    vi.spyOn(api, "apiKeys").mockResolvedValue([]);
+    const create = vi.spyOn(api, "createApiKey").mockResolvedValue({ ...key(), secret: "mb_y" });
+    renderAt("/api-keys");
+    await screen.findByText("No keys yet.");
+    await userEvent.type(screen.getByLabelText("New key"), "Shared");
+    await userEvent.click(screen.getByRole("button", { name: "Create key" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith("Shared", null));
+  });
+
+  it("shows who each key's drafts are paid by", async () => {
+    vi.spyOn(api, "apiKeys").mockResolvedValue([
+      key({ participantId: people[0].id, participantName: people[0].name }),
+      key({ id: 2, name: "Old bot", prefix: "mb_XyZ123" }),
+    ]);
+    renderAt("/api-keys");
+    expect(await screen.findByText(`Drafts are paid by ${people[0].name}`)).toBeInTheDocument();
+    expect(screen.getByText("No payer: chosen at review")).toBeInTheDocument();
+  });
+
+  it("still works when the participants cannot be loaded", async () => {
+    vi.spyOn(api, "apiKeys").mockResolvedValue([]);
+    vi.spyOn(api, "participants").mockRejectedValue(new Error("down"));
+    renderAt("/api-keys");
+    await screen.findByText("No keys yet.");
+    expect(within(screen.getByLabelText("Paid by")).getAllByRole("option")).toHaveLength(1);
   });
 });

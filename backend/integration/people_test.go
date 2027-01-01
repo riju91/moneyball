@@ -105,7 +105,7 @@ func TestParticipantDeleteBlockedWhenInUse(t *testing.T) {
 	f := seed(t)
 	// Riju owns the seeded credit card
 	if r := call(t, "DELETE", fmt.Sprintf("/api/v1/participants/%d", riju), nil); r.Status != 409 ||
-		!strings.Contains(errMessage(r), "payment methods or has paid") {
+		!strings.Contains(errMessage(r), "payment methods, has paid expenses or is the payer of an API key") {
 		t.Errorf("owner delete: %d %s", r.Status, r.Raw)
 	}
 	// a participant with no cards but a paid expense is also protected

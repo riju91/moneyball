@@ -90,7 +90,7 @@ func run() error {
 		Recurring:      service.NewRecurringService(repository.NewRecurringRepo(pool), catRepo, pmRepo, peopleRepo),
 		Accounts:       service.NewAccountService(repository.NewAccountRepo(pool)),
 		Drafts:         service.NewDraftService(repository.NewDraftRepo(pool), expRepo, catRepo, pmRepo, peopleRepo),
-		APIKeys:        service.NewAPIKeyService(repository.NewAPIKeyRepo(pool)),
+		APIKeys:        service.NewAPIKeyService(repository.NewAPIKeyRepo(pool), peopleRepo),
 		Auth:           auth.NewService(repository.NewSessionRepo(pool), cfg.Auth.AdminEmails, cfg.Auth.SessionTTL),
 		Identity:       identity,
 		CookieSecure:   cfg.Auth.Secure(),

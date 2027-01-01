@@ -182,6 +182,9 @@ export interface ApiKey {
   createdBy: string;
   createdAt: string;
   lastUsedAt: string | null;
+  /** Who the drafts this key sends are paid by, unless the sender names someone; null for nobody. */
+  participantId: number | null;
+  participantName: string;
 }
 export interface NewApiKey extends ApiKey { secret: string }
 

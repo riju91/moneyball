@@ -17,13 +17,14 @@ import (
 const keySecret = "mb_testkeytestkeytestkeytestkeytestkeytestkey"
 
 type fakeKeys struct {
-	valid     map[string]*domain.APIKeyPrincipal // secret -> who
-	authCalls []string
-	created   []string // names
-	createdBy string
-	revoked   int64
-	list      []domain.APIKey
-	err       error
+	valid      map[string]*domain.APIKeyPrincipal // secret -> who
+	authCalls  []string
+	created    []string // names
+	createdBy  string
+	createdFor *int64 // the participant asked for
+	revoked    int64
+	list       []domain.APIKey
+	err        error
 }
 
 func newFakeKeys() *fakeKeys {
@@ -37,12 +38,16 @@ func (f *fakeKeys) Authenticate(_ context.Context, s string) (*domain.APIKeyPrin
 	}
 	return nil, domain.ErrNotFound
 }
-func (f *fakeKeys) Create(_ context.Context, name, by string) (*domain.APIKey, string, error) {
+func (f *fakeKeys) Create(_ context.Context, name, by string, person *int64) (*domain.APIKey, string, error) {
 	if f.err != nil {
 		return nil, "", f.err
 	}
-	f.created, f.createdBy = append(f.created, name), by
-	return &domain.APIKey{ID: 3, Name: name, Prefix: "mb_abcde", CreatedBy: by, CreatedAt: time.Unix(0, 0).UTC()}, "mb_the-one-time-secret", nil
+	f.created, f.createdBy, f.createdFor = append(f.created, name), by, person
+	k := &domain.APIKey{ID: 3, Name: name, Prefix: "mb_abcde", CreatedBy: by, CreatedAt: time.Unix(0, 0).UTC(), ParticipantID: person}
+	if person != nil {
+		k.ParticipantName = "Maddy"
+	}
+	return k, "mb_the-one-time-secret", nil
 }
 func (f *fakeKeys) List(context.Context) ([]domain.APIKey, error) { return f.list, f.err }
 func (f *fakeKeys) Revoke(_ context.Context, id int64) error      { f.revoked = id; return f.err }
@@ -519,5 +524,72 @@ func TestCreateKeyErrorsAndRevoke(t *testing.T) {
 	}
 	if rec := doAs(t, h, tokAdminNoAcct, "GET", "/api/v1/api-keys", ""); rec.Code != 409 {
 		t.Errorf("no account chosen: %d", rec.Code)
+	}
+}
+
+// ---- the key's participant ----
+
+func TestCreateKeyCarriesTheParticipantAndLists(t *testing.T) {
+	k := newFakeKeys()
+	h := draftRouter(&fakeDrafts{}, k)
+	rec := doAs(t, h, tokAdmin, "POST", "/api/v1/api-keys", `{"name":"maddy phone","participantId":2}`)
+	if rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if k.createdFor == nil || *k.createdFor != 2 {
+		t.Errorf("the participant must reach the service: %v", k.createdFor)
+	}
+	var body map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if body["participantId"] != float64(2) || body["participantName"] != "Maddy" {
+		t.Errorf("response %v", body)
+	}
+	// a key with none says so
+	rec = doAs(t, h, tokAdmin, "POST", "/api/v1/api-keys", `{"name":"shared"}`)
+	body = map[string]any{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if v, has := body["participantId"]; !has || v != nil || body["participantName"] != "" {
+		t.Errorf("a key with no participant must show null and an empty name: %v", body)
+	}
+}
+
+func TestIntegrationDraftIsPaidByTheKeysParticipant(t *testing.T) {
+	d, k := &fakeDrafts{}, newFakeKeys()
+	two := int64(2)
+	k.valid[keySecret].ParticipantID = &two
+	rec := doKey(draftRouter(d, k), keySecret, "POST", "/api/v1/integrations/drafts", goodDraftBody)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if d.submitted.PaidByID == nil || *d.submitted.PaidByID != 2 {
+		t.Errorf("the key's participant must be the payer: %v", d.submitted.PaidByID)
+	}
+}
+
+func TestIntegrationSenderNamingAPayerWins(t *testing.T) {
+	two := int64(2)
+	for name, body := range map[string]string{
+		"by id":   `{"date":"2027-01-05","amount":10,"paidById":1}`,
+		"by name": `{"date":"2027-01-05","amount":10,"paidBy":"Riju"}`,
+	} {
+		d, k := &fakeDrafts{}, newFakeKeys()
+		k.valid[keySecret].ParticipantID = &two
+		if rec := doKey(draftRouter(d, k), keySecret, "POST", "/api/v1/integrations/drafts", body); rec.Code != http.StatusCreated {
+			t.Fatalf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+		if name == "by id" && (d.submitted.PaidByID == nil || *d.submitted.PaidByID != 1) {
+			t.Errorf("an id the sender gave must stay: %v", d.submitted.PaidByID)
+		}
+		if name == "by name" && (d.submitted.PaidByID != nil || d.submitted.PaidBy != "Riju") {
+			t.Errorf("a name the sender gave must be left for the service to match, not replaced: %v %q", d.submitted.PaidByID, d.submitted.PaidBy)
+		}
+	}
+}
+
+func TestIntegrationKeyWithNoParticipantLeavesThePayerAlone(t *testing.T) {
+	d, k := &fakeDrafts{}, newFakeKeys()
+	doKey(draftRouter(d, k), keySecret, "POST", "/api/v1/integrations/drafts", goodDraftBody)
+	if d.submitted.PaidByID != nil {
+		t.Errorf("no participant on the key, none on the draft: %v", d.submitted.PaidByID)
 	}
 }

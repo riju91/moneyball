@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -19,16 +20,21 @@ const (
 	listedPrefix = 8 // how much of a key the list shows to tell keys apart
 )
 
-type apiKeyService struct{ repo domain.APIKeyRepository }
+type apiKeyService struct {
+	repo   domain.APIKeyRepository
+	people domain.ParticipantRepository
+}
 
-func NewAPIKeyService(r domain.APIKeyRepository) domain.APIKeyService { return &apiKeyService{repo: r} }
+func NewAPIKeyService(r domain.APIKeyRepository, people domain.ParticipantRepository) domain.APIKeyService {
+	return &apiKeyService{repo: r, people: people}
+}
 
 func hashKey(secret string) string {
 	sum := sha256.Sum256([]byte(secret))
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *apiKeyService) Create(ctx context.Context, name, createdBy string) (*domain.APIKey, string, error) {
+func (s *apiKeyService) Create(ctx context.Context, name, createdBy string, participantID *int64) (*domain.APIKey, string, error) {
 	name = strings.TrimSpace(name)
 	ve := domain.NewValidationError()
 	switch {
@@ -36,6 +42,16 @@ func (s *apiKeyService) Create(ctx context.Context, name, createdBy string) (*do
 		ve.Add("name", "name is required")
 	case len([]rune(name)) > MaxNameLen:
 		ve.Add("name", fmt.Sprintf("must be at most %d characters", MaxNameLen))
+	}
+	if participantID != nil {
+		// a participant of this account (the repository is scoped to it), so a key can never name somebody else's
+		if *participantID <= 0 {
+			ve.Add("participantId", "choose a participant")
+		} else if _, err := s.people.Get(ctx, *participantID); errors.Is(err, domain.ErrNotFound) {
+			ve.Add("participantId", "participant does not exist")
+		} else if err != nil {
+			return nil, "", err
+		}
 	}
 	if ve.HasErrors() {
 		return nil, "", ve
@@ -53,7 +69,7 @@ func (s *apiKeyService) Create(ctx context.Context, name, createdBy string) (*do
 		return nil, "", err
 	}
 	secret := APIKeyPrefix + base64.RawURLEncoding.EncodeToString(raw)
-	key, err := s.repo.Create(ctx, name, secret[:listedPrefix], hashKey(secret), createdBy)
+	key, err := s.repo.Create(ctx, name, secret[:listedPrefix], hashKey(secret), createdBy, participantID)
 	if err != nil {
 		return nil, "", err
 	}

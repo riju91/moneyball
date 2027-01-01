@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
 import { useToast } from "../components/Toast";
 import { useSession } from "../session";
-import type { ApiKey, NewApiKey } from "../types";
+import type { ApiKey, NewApiKey, Participant } from "../types";
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "never");
 
@@ -14,6 +14,8 @@ export default function ApiKeysPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [name, setName] = useState("");
+  const [people, setPeople] = useState<Participant[]>([]);
+  const [personId, setPersonId] = useState(""); // "" = nobody
   const [fresh, setFresh] = useState<NewApiKey | null>(null);
 
   const load = useCallback(async () => {
@@ -22,6 +24,8 @@ export default function ApiKeysPage() {
     finally { setLoading(false); }
   }, []);
   useEffect(() => { if (me.isAdmin) void load(); else setLoading(false); }, [load, me.isAdmin]);
+  // the participants to choose from; without them the page still works, a key just has nobody to name
+  useEffect(() => { if (me.isAdmin) api.participants().then(setPeople).catch(() => setPeople([])); }, [me.isAdmin]);
 
   if (!me.isAdmin) return <p className="muted">Only an administrator can manage API keys.</p>;
 
@@ -29,8 +33,9 @@ export default function ApiKeysPage() {
     ev.preventDefault();
     if (!name.trim()) return toast("error", "Give the key a name, for example the app that will use it");
     try {
-      setFresh(await api.createApiKey(name.trim()));
+      setFresh(await api.createApiKey(name.trim(), personId ? Number(personId) : null));
       setName("");
+      setPersonId("");
       await load();
     } catch (e) {
       toast("error", e instanceof ApiError ? (Object.values(e.fields)[0] ?? e.message) : (e as Error).message);
@@ -69,8 +74,17 @@ export default function ApiKeysPage() {
         <label>New key
           <input type="text" placeholder="e.g. SMS reader" value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
         </label>
+        <label>Paid by
+          <select value={personId} onChange={(e) => setPersonId(e.target.value)}>
+            <option value="">Nobody (decided at review)</option>
+            {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>
         <button className="btn primary">Create key</button>
       </form>
+      <p className="muted small key-hint">
+        Drafts sent with a key are marked as paid by the person you pick here, unless the app names someone itself.
+      </p>
 
       {fresh && (
         <section className="card key-secret" role="alert" aria-label="New API key">
@@ -99,6 +113,9 @@ export default function ApiKeysPage() {
                   🔑 {k.name} <code className="prefix">{k.prefix}…</code>
                   <span className="muted small person-email">
                     Created {when(k.createdAt)}{k.createdBy ? ` by ${k.createdBy}` : ""} · last used {when(k.lastUsedAt)}
+                  </span>
+                  <span className="muted small person-email">
+                    {k.participantName ? `Drafts are paid by ${k.participantName}` : "No payer: chosen at review"}
                   </span>
                 </span>
                 <button className="link-btn del" onClick={() => revoke(k)} aria-label={`Revoke key ${k.name}`}>Revoke</button>

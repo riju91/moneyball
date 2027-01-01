@@ -96,7 +96,7 @@ func TestMain(m *testing.M) {
 	server.Config.Handler = handler.NewRouter(handler.Deps{
 		Expenses:       service.NewExpenseService(expenses, cats, methods, people),
 		Drafts:         service.NewDraftService(repository.NewDraftRepo(pool), expenses, cats, methods, people),
-		APIKeys:        service.NewAPIKeyService(repository.NewAPIKeyRepo(pool)),
+		APIKeys:        service.NewAPIKeyService(repository.NewAPIKeyRepo(pool), people),
 		Categories:     service.NewCategoryService(cats),
 		CategoryRules:  service.NewCategoryRuleService(repository.NewCategoryRuleRepo(pool), cats),
 		Recurring:      service.NewRecurringService(repository.NewRecurringRepo(pool), cats, methods, people),

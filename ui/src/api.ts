@@ -123,7 +123,8 @@ export const api = {
   /** Turns the draft into a real expense and returns it. */
   approveDraft: (id: number | string) => request<Expense>(`/drafts/${id}/approve`, { method: "POST" }),
   apiKeys: () => request<ApiKey[]>("/api-keys"),
-  createApiKey: (name: string) => request<NewApiKey>("/api-keys", { method: "POST", body: JSON.stringify({ name }) }),
+  createApiKey: (name: string, participantId: number | null = null) =>
+    request<NewApiKey>("/api-keys", { method: "POST", body: JSON.stringify({ name, participantId }) }),
   revokeApiKey: (id: number) => request<void>(`/api-keys/${id}`, { method: "DELETE" }),
   deleteCategory: (id: number) => request<void>(`/categories/${id}`, { method: "DELETE" }),
   categoryRules: () => request<CategoryRule[]>("/category-rules"),

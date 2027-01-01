@@ -253,7 +253,7 @@ Each limit allows a short burst (a third of the per-minute rate, at least 5). A 
 
 Another app can send expenses it found (an SMS reader, a bank feed) as **drafts**. People review them on the **Drafts** page, fix anything missing, then add them to the expenses or discard them. Nothing counts as an expense until it is approved. Details are in spec section 27.
 
-1. **Create a key.** Sign in as an administrator, open the account, go to **API keys** and create a key named after the app. Copy it straight away: it is shown once and only its hash is stored. A key belongs to one account and can only create drafts and read back the drafts it created.
+1. **Create a key.** Sign in as an administrator, open the account, go to **API keys** and create a key named after the app. Pick a **Paid by** participant if the app sends one person's expenses (for example their phone): drafts it sends without a payer are then paid by that person. Copy it straight away: it is shown once and only its hash is stored. A key belongs to one account and can only create drafts and read back the drafts it created.
 2. **Send a draft** (only `date` and `amount` are required):
    ```bash
    curl -X POST https://YOUR-APP.onrender.com/api/v1/integrations/drafts \

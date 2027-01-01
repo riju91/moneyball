@@ -124,7 +124,7 @@ func (r *ParticipantRepo) Delete(ctx context.Context, id int64) error {
 		return mapErr(err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM participants WHERE id=$1 AND account_id=$2`, id, acct); err != nil {
-		return conflictMsg(err, "This participant owns payment methods or has paid expenses; reassign or remove those first")
+		return conflictMsg(err, "This participant owns payment methods, has paid expenses or is the payer of an API key; reassign or remove those first")
 	}
 	if email != "" {
 		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE email=$1`, email); err != nil {

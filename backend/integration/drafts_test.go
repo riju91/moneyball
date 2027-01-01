@@ -973,3 +973,91 @@ func TestReferenceNeedsALiveKey(t *testing.T) {
 		t.Errorf("a revoked key: %d", r.Status)
 	}
 }
+
+// ---- the key's participant: who the drafts it sends are paid by ----
+
+func newKeyFor(t *testing.T, name string, participant int64) (int64, string) {
+	t.Helper()
+	r := call(t, "POST", "/api/v1/api-keys", map[string]any{"name": name, "participantId": participant})
+	if r.Status != 201 {
+		t.Fatalf("create key for %d: %d %s", participant, r.Status, r.Raw)
+	}
+	return id(r.Body["id"]), r.Body["secret"].(string)
+}
+
+func TestKeyParticipantIsThePayerOfItsDrafts(t *testing.T) {
+	f := seed(t)
+	keyID, secret := newKeyFor(t, "maddy-phone", maddy)
+
+	// the key lists its participant, by id and name
+	var listed map[string]any
+	for _, k := range listAs(t, tokAdmin, "/api/v1/api-keys") {
+		if id(k.(map[string]any)["id"]) == keyID {
+			listed = k.(map[string]any)
+		}
+	}
+	if listed == nil || id(listed["participantId"]) != maddy || listed["participantName"] != "Maddy" {
+		t.Fatalf("the list must show the participant: %v", listed)
+	}
+
+	// a draft that names no payer is paid by the key's participant
+	r := submitDraft(t, secret, map[string]any{"date": "2027-01-05", "amount": 80, "categoryId": f.food, "subcategoryId": f.dining, "externalId": "p-1"})
+	if r.Status != 201 || refID(r.Body["paidBy"]) != maddy {
+		t.Fatalf("paid by the key's participant: %d %s", r.Status, r.Raw)
+	}
+	// approving it keeps the payer
+	a := callAs(t, tokRiju, "POST", fmt.Sprintf("/api/v1/drafts/%d/approve", id(r.Body["id"])), nil)
+	if a.Status != 201 || refID(a.Body["paidBy"]) != maddy {
+		t.Errorf("the expense must be paid by Maddy: %d %s", a.Status, a.Raw)
+	}
+
+	// a payer the sender names itself wins, by id or by name
+	byID := submitDraft(t, secret, map[string]any{"date": "2027-01-05", "amount": 81, "paidById": riju, "externalId": "p-2"})
+	byName := submitDraft(t, secret, map[string]any{"date": "2027-01-05", "amount": 82, "paidBy": "Riju", "externalId": "p-3"})
+	if refID(byID.Body["paidBy"]) != riju || refID(byName.Body["paidBy"]) != riju {
+		t.Errorf("a payer the sender names must win: %v %v", byID.Body["paidBy"], byName.Body["paidBy"])
+	}
+	// a name that matches nobody is a hint, and the key's participant does not replace it
+	unknown := submitDraft(t, secret, map[string]any{"date": "2027-01-05", "amount": 83, "paidBy": "Someone", "externalId": "p-4"})
+	if unknown.Body["paidBy"] != nil || unknown.Body["hints"].(map[string]any)["paidBy"] != "Someone" {
+		t.Errorf("an unknown name stays a hint: %s", unknown.Raw)
+	}
+
+	// a key with no participant leaves the payer empty, as before
+	_, plain := newKey(t, "shared-bot")
+	p := submitDraft(t, plain, map[string]any{"date": "2027-01-05", "amount": 84, "externalId": "p-5"})
+	if p.Status != 201 || p.Body["paidBy"] != nil {
+		t.Errorf("no participant, no payer: %s", p.Raw)
+	}
+}
+
+func TestKeyParticipantMustBelongToTheAccount(t *testing.T) {
+	seed(t)
+	b := seedBravo(t)
+	for name, pid := range map[string]any{"another account's participant": b.payer, "unknown": 9999, "zero": 0} {
+		r := call(t, "POST", "/api/v1/api-keys", map[string]any{"name": "k", "participantId": pid})
+		if r.Status != 400 || !strings.Contains(string(r.Raw), "participantId") {
+			t.Errorf("%s: %d %s", name, r.Status, r.Raw)
+		}
+	}
+	if n := len(listAs(t, tokAdmin, "/api/v1/api-keys")); n != 0 {
+		t.Errorf("a refused key must not be stored, %d exist", n)
+	}
+}
+
+func TestAParticipantWithAKeyCannotBeRemovedUntilTheKeyIs(t *testing.T) {
+	seed(t)
+	tmp := call(t, "POST", "/api/v1/participants", map[string]any{"name": "Guest"})
+	guest := id(tmp.Body["id"])
+	keyID, _ := newKeyFor(t, "guest-phone", guest)
+	r := call(t, "DELETE", fmt.Sprintf("/api/v1/participants/%d", guest), nil)
+	if r.Status != 409 || !strings.Contains(string(r.Raw), "API key") {
+		t.Fatalf("a participant with a key: %d %s", r.Status, r.Raw)
+	}
+	if call(t, "DELETE", fmt.Sprintf("/api/v1/api-keys/%d", keyID), nil).Status != 204 {
+		t.Fatal("revoke")
+	}
+	if r := call(t, "DELETE", fmt.Sprintf("/api/v1/participants/%d", guest), nil); r.Status != 204 {
+		t.Errorf("once the key is gone the participant can go: %d %s", r.Status, r.Raw)
+	}
+}

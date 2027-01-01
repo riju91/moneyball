@@ -156,6 +156,9 @@ type APIKey struct {
 	CreatedBy  string
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
+	// Participant is who the drafts this key sends are paid by, when the sender does not say: nil for none.
+	ParticipantID   *int64
+	ParticipantName string
 }
 
 // APIKeyPrincipal is who a valid key stands for.
@@ -163,6 +166,8 @@ type APIKeyPrincipal struct {
 	KeyID     int64
 	AccountID int64
 	Name      string
+	// ParticipantID is the key's participant, or nil.
+	ParticipantID *int64
 }
 
 const apiKeyCtx ctxKey = 100
@@ -179,7 +184,7 @@ func APIKeyFrom(ctx context.Context) (*APIKeyPrincipal, bool) {
 // APIKeyRepository persists keys.
 type APIKeyRepository interface {
 	// Create, List, Revoke and CountActive work in the account of the context.
-	Create(ctx context.Context, name, prefix, keyHash, createdBy string) (*APIKey, error)
+	Create(ctx context.Context, name, prefix, keyHash, createdBy string, participantID *int64) (*APIKey, error)
 	List(ctx context.Context) ([]APIKey, error)
 	// Revoke deletes the key: ErrNotFound for an unknown one, including one already revoked.
 	Revoke(ctx context.Context, id int64) error
@@ -191,8 +196,9 @@ type APIKeyRepository interface {
 
 // APIKeyService creates keys and recognises them.
 type APIKeyService interface {
-	// Create returns the key itself exactly once: it cannot be read back.
-	Create(ctx context.Context, name, createdBy string) (key *APIKey, secret string, err error)
+	// Create returns the key itself exactly once: it cannot be read back. participantID, when given, must be
+	// a participant of the account (400 on participantId otherwise).
+	Create(ctx context.Context, name, createdBy string, participantID *int64) (key *APIKey, secret string, err error)
 	List(ctx context.Context) ([]APIKey, error)
 	Revoke(ctx context.Context, id int64) error
 	// Authenticate resolves a presented key; unknown and revoked keys are ErrNotFound.

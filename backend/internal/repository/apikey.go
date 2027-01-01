@@ -14,15 +14,18 @@ func NewAPIKeyRepo(pool *pgxpool.Pool) *APIKeyRepo { return &APIKeyRepo{pool: po
 
 var _ domain.APIKeyRepository = (*APIKeyRepo)(nil)
 
-func (r *APIKeyRepo) Create(ctx context.Context, name, prefix, keyHash, createdBy string) (*domain.APIKey, error) {
+func (r *APIKeyRepo) Create(ctx context.Context, name, prefix, keyHash, createdBy string, participantID *int64) (*domain.APIKey, error) {
 	acct, err := accountOf(ctx)
 	if err != nil {
 		return nil, err
 	}
-	k := domain.APIKey{Name: name, Prefix: prefix, CreatedBy: createdBy}
+	k := domain.APIKey{Name: name, Prefix: prefix, CreatedBy: createdBy, ParticipantID: participantID}
 	err = r.pool.QueryRow(ctx, `
-INSERT INTO api_keys (account_id, name, prefix, key_hash, created_by) VALUES ($1,$2,$3,$4,$5)
-RETURNING id, created_at`, acct, name, prefix, keyHash, createdBy).Scan(&k.ID, &k.CreatedAt)
+WITH k AS (
+  INSERT INTO api_keys (account_id, name, prefix, key_hash, created_by, participant_id) VALUES ($1,$2,$3,$4,$5,$6)
+  RETURNING id, created_at, participant_id)
+SELECT k.id, k.created_at, COALESCE(p.name, '') FROM k LEFT JOIN participants p ON p.id = k.participant_id`,
+		acct, name, prefix, keyHash, createdBy, participantID).Scan(&k.ID, &k.CreatedAt, &k.ParticipantName)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -35,8 +38,9 @@ func (r *APIKeyRepo) List(ctx context.Context) ([]domain.APIKey, error) {
 		return nil, err
 	}
 	rows, err := r.pool.Query(ctx, `
-SELECT id, name, prefix, created_by, created_at, last_used_at
-FROM api_keys WHERE account_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC, id DESC`, acct)
+SELECT k.id, k.name, k.prefix, k.created_by, k.created_at, k.last_used_at, k.participant_id, COALESCE(p.name, '')
+FROM api_keys k LEFT JOIN participants p ON p.id = k.participant_id AND p.account_id = k.account_id
+WHERE k.account_id = $1 AND k.revoked_at IS NULL ORDER BY k.created_at DESC, k.id DESC`, acct)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +48,7 @@ FROM api_keys WHERE account_id = $1 AND revoked_at IS NULL ORDER BY created_at D
 	out := []domain.APIKey{}
 	for rows.Next() {
 		var k domain.APIKey
-		if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.CreatedBy, &k.CreatedAt, &k.LastUsedAt); err != nil {
+		if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.CreatedBy, &k.CreatedAt, &k.LastUsedAt, &k.ParticipantID, &k.ParticipantName); err != nil {
 			return nil, err
 		}
 		out = append(out, k)
@@ -82,8 +86,8 @@ func (r *APIKeyRepo) CountActive(ctx context.Context) (int, error) {
 // FindActive is the one lookup that is not scoped to an account: a key identifies its account.
 func (r *APIKeyRepo) FindActive(ctx context.Context, keyHash string) (*domain.APIKeyPrincipal, error) {
 	var p domain.APIKeyPrincipal
-	err := r.pool.QueryRow(ctx, `SELECT id, account_id, name FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL`, keyHash).
-		Scan(&p.KeyID, &p.AccountID, &p.Name)
+	err := r.pool.QueryRow(ctx, `SELECT id, account_id, name, participant_id FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL`, keyHash).
+		Scan(&p.KeyID, &p.AccountID, &p.Name, &p.ParticipantID)
 	if err != nil {
 		return nil, mapErr(err)
 	}

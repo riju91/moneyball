@@ -103,7 +103,7 @@ type ParticipantRepository interface {
 	Get(ctx context.Context, id int64) (*Participant, error)
 	Create(ctx context.Context, in ParticipantInput) (*Participant, error)
 	Update(ctx context.Context, id int64, in ParticipantInput) (*Participant, error)
-	// Delete fails with a ConflictError while the participant owns payment methods or paid expenses.
+	// Delete fails with a ConflictError while the participant owns payment methods, paid expenses or is an API key's payer.
 	// It also ends the participant's login sessions.
 	Delete(ctx context.Context, id int64) error
 }
