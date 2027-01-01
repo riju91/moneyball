@@ -1,5 +1,5 @@
 import { REQUEST_TIMEOUT_MS } from "./config";
-import type { Account, Analytics, Category, CategoryType, Summary, Expense, ExpensePage, ExpensePayload, ListFilters, Me, Participant, PaymentMethod, PaymentMethodPayload, PaymentMethodType, PersonInput, Recurring, RecurringPayload, SeriesLength, Subcategory } from "./types";
+import type { Account, Analytics, ApiKey, Category, CategoryType, Draft, DraftPage, DraftPayload, NewApiKey, Summary, Expense, ExpensePage, ExpensePayload, ListFilters, Me, Participant, PaymentMethod, PaymentMethodPayload, PaymentMethodType, PersonInput, Recurring, RecurringPayload, SeriesLength, Subcategory } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public fields: Record<string, string> = {}, public code = "") {
@@ -109,6 +109,22 @@ export const api = {
     (Object.entries(f) as [string, string | undefined][]).forEach(([k, v]) => v && k !== "page" && q.set(k, v));
     return request(`/analytics?${q.toString()}`);
   },
+  /** Drafts waiting for review, newest first. */
+  drafts: (page = 1, pageSize = 20) => request<DraftPage>(`/drafts?page=${page}&pageSize=${pageSize}`),
+  /** How many drafts are waiting, for the header badge. Never raises: a failure just means "unknown". */
+  async pendingDraftCount(): Promise<number | null> {
+    try { return (await request<DraftPage>("/drafts?page=1&pageSize=1", undefined, true)).totalItems; }
+    catch { return null; }
+  },
+  getDraft: (id: number | string) => request<Draft>(`/drafts/${id}`),
+  updateDraft: (id: number | string, p: DraftPayload) =>
+    request<Draft>(`/drafts/${id}`, { method: "PUT", body: JSON.stringify(p) }),
+  discardDraft: (id: number | string) => request<void>(`/drafts/${id}`, { method: "DELETE" }),
+  /** Turns the draft into a real expense and returns it. */
+  approveDraft: (id: number | string) => request<Expense>(`/drafts/${id}/approve`, { method: "POST" }),
+  apiKeys: () => request<ApiKey[]>("/api-keys"),
+  createApiKey: (name: string) => request<NewApiKey>("/api-keys", { method: "POST", body: JSON.stringify({ name }) }),
+  revokeApiKey: (id: number) => request<void>(`/api-keys/${id}`, { method: "DELETE" }),
   deleteCategory: (id: number) => request<void>(`/categories/${id}`, { method: "DELETE" }),
   createSubcategory: (categoryId: number, name: string) =>
     request<Subcategory>(`/categories/${categoryId}/subcategories`, { method: "POST", body: JSON.stringify({ name }) }),

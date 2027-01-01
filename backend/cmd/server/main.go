@@ -77,16 +77,19 @@ func run() error {
 		logger.Warn("session cookies are not marked Secure: only use this over plain http for local development")
 	}
 	catRepo := repository.NewCategoryRepo(pool)
+	expRepo := repository.NewExpenseRepo(pool)
 	pmRepo := repository.NewPaymentMethodRepo(pool)
 	peopleRepo := repository.NewParticipantRepo(pool)
 	if cfg.Server.TrustedProxyHops == 0 && cfg.Server.ClientIPHeader == "" && (os.Getenv("RENDER") != "" || os.Getenv("FLY_APP_NAME") != "") {
 		logger.Warn("running behind a hosting proxy but neither server.trustedProxyHops nor server.clientIPHeader is set: every visitor looks like the proxy and shares one rate-limit bucket (Render: MONEYBALL_SERVER_TRUSTEDPROXYHOPS=1, Fly.io: MONEYBALL_SERVER_CLIENTIPHEADER=Fly-Client-IP)")
 	}
 	router := handler.NewRouter(handler.Deps{
-		Expenses:       service.NewExpenseService(repository.NewExpenseRepo(pool), catRepo, pmRepo, peopleRepo),
+		Expenses:       service.NewExpenseService(expRepo, catRepo, pmRepo, peopleRepo),
 		Categories:     service.NewCategoryService(catRepo),
 		Recurring:      service.NewRecurringService(repository.NewRecurringRepo(pool), catRepo, pmRepo, peopleRepo),
 		Accounts:       service.NewAccountService(repository.NewAccountRepo(pool)),
+		Drafts:         service.NewDraftService(repository.NewDraftRepo(pool), expRepo, catRepo, pmRepo, peopleRepo),
+		APIKeys:        service.NewAPIKeyService(repository.NewAPIKeyRepo(pool)),
 		Auth:           auth.NewService(repository.NewSessionRepo(pool), cfg.Auth.AdminEmails, cfg.Auth.SessionTTL),
 		Identity:       identity,
 		CookieSecure:   cfg.Auth.Secure(),

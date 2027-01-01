@@ -83,6 +83,8 @@ func (r *AccountRepo) Delete(ctx context.Context, id int64) error {
 	steps := []string{
 		// people in this account can no longer sign in
 		`DELETE FROM sessions WHERE email IN (SELECT email FROM participants WHERE account_id=$1 AND email IS NOT NULL)`,
+		`DELETE FROM draft_expenses WHERE account_id=$1`,
+		`DELETE FROM api_keys WHERE account_id=$1`,
 		`DELETE FROM expenses WHERE account_id=$1`,
 		`DELETE FROM recurring_expenses WHERE account_id=$1`,
 		`DELETE FROM payment_methods WHERE account_id=$1`,

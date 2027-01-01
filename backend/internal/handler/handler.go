@@ -24,6 +24,8 @@ type Deps struct {
 	Participants   domain.ParticipantService
 	PaymentMethods domain.PaymentMethodService
 	Accounts       domain.AccountService
+	Drafts         domain.DraftService
+	APIKeys        domain.APIKeyService
 	// Auth resolves sessions; Identity is Google (nil = sign-in is not configured).
 	Auth     Authenticator
 	Identity auth.IdentityProvider
@@ -59,69 +61,96 @@ func NewRouter(d Deps) http.Handler {
 	exportLimit := h.limit(newLimiterIf(d.Limits.ExportPerMinute))
 
 	r.Route("/api/v1", func(r chi.Router) {
-		r.Use(apiLimit, csrf)
+		r.Use(apiLimit)
 
-		// sign-in: open to everyone. The two calls that involve Google are limited harder.
-		r.With(authLimit).Get("/auth/google/login", h.googleLogin)
-		r.With(authLimit).Get("/auth/google/callback", h.googleCallback)
-		r.Get("/auth/me", h.me)
-		r.Post("/auth/logout", h.logout)
+		// Other apps create drafts here with an API key (Authorization: Bearer). A key works
+		// on these two routes only, and a browser session works on neither.
+		r.Route("/integrations", func(r chi.Router) {
+			r.Use(h.requireAPIKey)
+			r.Post("/drafts", h.createDraftFromKey)
+			r.Get("/drafts/{id}", h.getDraftFromKey)
+		})
 
-		// everything below needs a signed-in user
+		// everything below is for the browser: cookie session plus the CSRF header
 		r.Group(func(r chi.Router) {
-			r.Use(h.requireUser)
-			r.Post("/auth/account", h.selectAccount) // admins pick the account to work in
+			r.Use(csrf)
 
-			// administrators manage the accounts themselves
-			r.Route("/accounts", func(r chi.Router) {
-				r.Use(requireAdmin)
-				r.Get("/", h.listAccounts)
-				r.Post("/", h.createAccount)
-				r.Put("/{id}", h.updateAccount)
-				r.Delete("/{id}", h.deleteAccount)
-			})
+			// sign-in: open to everyone. The two calls that involve Google are limited harder.
+			r.With(authLimit).Get("/auth/google/login", h.googleLogin)
+			r.With(authLimit).Get("/auth/google/callback", h.googleCallback)
+			r.Get("/auth/me", h.me)
+			r.Post("/auth/logout", h.logout)
 
-			// all data lives in an account: these routes only run with one selected
+			// everything below needs a signed-in user
 			r.Group(func(r chi.Router) {
-				r.Use(requireAccount)
-				r.Route("/expenses", func(r chi.Router) {
-					r.Get("/", h.listExpenses)
-					r.With(exportLimit).Get("/export", h.exportExpenses)
-					r.Post("/", h.createExpense)
-					r.Get("/{id}", h.getExpense)
-					r.Put("/{id}", h.updateExpense)
-					r.Delete("/{id}", h.deleteExpense)
+				r.Use(h.requireUser)
+				r.Post("/auth/account", h.selectAccount) // admins pick the account to work in
+
+				// administrators manage the accounts themselves
+				r.Route("/accounts", func(r chi.Router) {
+					r.Use(requireAdmin)
+					r.Get("/", h.listAccounts)
+					r.Post("/", h.createAccount)
+					r.Put("/{id}", h.updateAccount)
+					r.Delete("/{id}", h.deleteAccount)
 				})
-				r.Route("/recurring-expenses", func(r chi.Router) {
-					r.Post("/", h.createRecurring)
-					r.Get("/{id}", h.getRecurring)
-					r.Put("/{id}", h.updateRecurring)
-					r.Delete("/{id}", h.deleteRecurring)
+
+				// all data lives in an account: these routes only run with one selected
+				r.Group(func(r chi.Router) {
+					r.Use(requireAccount)
+					r.Route("/expenses", func(r chi.Router) {
+						r.Get("/", h.listExpenses)
+						r.With(exportLimit).Get("/export", h.exportExpenses)
+						r.Post("/", h.createExpense)
+						r.Get("/{id}", h.getExpense)
+						r.Put("/{id}", h.updateExpense)
+						r.Delete("/{id}", h.deleteExpense)
+					})
+					r.Route("/recurring-expenses", func(r chi.Router) {
+						r.Post("/", h.createRecurring)
+						r.Get("/{id}", h.getRecurring)
+						r.Put("/{id}", h.updateRecurring)
+						r.Delete("/{id}", h.deleteRecurring)
+					})
+					r.Get("/summary", h.summary)
+					r.Get("/analytics", h.analytics)
+					r.Get("/payment-method-types", func(w http.ResponseWriter, _ *http.Request) {
+						writeJSON(w, 200, domain.PaymentMethodTypes)
+					})
+					r.Get("/payment-methods", h.listPaymentMethods)
+					r.Post("/payment-methods", h.createPaymentMethod)
+					r.Get("/payment-methods/{id}", h.getPaymentMethod)
+					r.Put("/payment-methods/{id}", h.updatePaymentMethod)
+					r.Delete("/payment-methods/{id}", h.deletePaymentMethod)
+					// everyone in the account can see its participants; only an admin changes them
+					r.Get("/participants", h.listParticipants)
+					r.Get("/participants/{id}", h.getParticipant)
+					r.With(requireAdmin).Post("/participants", h.createParticipant)
+					r.With(requireAdmin).Put("/participants/{id}", h.updateParticipant)
+					r.With(requireAdmin).Delete("/participants/{id}", h.deleteParticipant)
+					r.Get("/categories", h.listCategories)
+					r.Post("/categories", h.createCategory)
+					r.Get("/categories/{id}", h.getCategory)
+					r.Put("/categories/{id}", h.updateCategory)
+					r.Delete("/categories/{id}", h.deleteCategory)
+					r.Post("/categories/{id}/subcategories", h.createSubcategory)
+					r.Put("/subcategories/{id}", h.updateSubcategory)
+					r.Delete("/subcategories/{id}", h.deleteSubcategory)
+					r.Route("/drafts", func(r chi.Router) {
+						r.Get("/", h.listDrafts)
+						r.Get("/{id}", h.getDraft)
+						r.Put("/{id}", h.updateDraft)
+						r.Delete("/{id}", h.discardDraft)
+						r.Post("/{id}/approve", h.approveDraft)
+					})
+					// keys are handed out by administrators, for the account they are working in
+					r.Route("/api-keys", func(r chi.Router) {
+						r.Use(requireAdmin)
+						r.Get("/", h.listAPIKeys)
+						r.Post("/", h.createAPIKey)
+						r.Delete("/{id}", h.revokeAPIKey)
+					})
 				})
-				r.Get("/summary", h.summary)
-				r.Get("/analytics", h.analytics)
-				r.Get("/payment-method-types", func(w http.ResponseWriter, _ *http.Request) {
-					writeJSON(w, 200, domain.PaymentMethodTypes)
-				})
-				r.Get("/payment-methods", h.listPaymentMethods)
-				r.Post("/payment-methods", h.createPaymentMethod)
-				r.Get("/payment-methods/{id}", h.getPaymentMethod)
-				r.Put("/payment-methods/{id}", h.updatePaymentMethod)
-				r.Delete("/payment-methods/{id}", h.deletePaymentMethod)
-				// everyone in the account can see its participants; only an admin changes them
-				r.Get("/participants", h.listParticipants)
-				r.Get("/participants/{id}", h.getParticipant)
-				r.With(requireAdmin).Post("/participants", h.createParticipant)
-				r.With(requireAdmin).Put("/participants/{id}", h.updateParticipant)
-				r.With(requireAdmin).Delete("/participants/{id}", h.deleteParticipant)
-				r.Get("/categories", h.listCategories)
-				r.Post("/categories", h.createCategory)
-				r.Get("/categories/{id}", h.getCategory)
-				r.Put("/categories/{id}", h.updateCategory)
-				r.Delete("/categories/{id}", h.deleteCategory)
-				r.Post("/categories/{id}/subcategories", h.createSubcategory)
-				r.Put("/subcategories/{id}", h.updateSubcategory)
-				r.Delete("/subcategories/{id}", h.deleteSubcategory)
 			})
 		})
 	})

@@ -82,6 +82,7 @@ func TestMain(m *testing.M) {
 	cats := repository.NewCategoryRepo(pool)
 	methods := repository.NewPaymentMethodRepo(pool)
 	people := repository.NewParticipantRepo(pool)
+	expenses := repository.NewExpenseRepo(pool)
 
 	// a local identity provider plays Google, so the real OpenID Connect code runs end to end
 	idp = devoidc.New("test-client", "test-secret")
@@ -93,7 +94,9 @@ func TestMain(m *testing.M) {
 		RedirectURL: "http://" + server.Listener.Addr().String() + "/api/v1/auth/google/callback"})
 	authSvc = auth.NewService(repository.NewSessionRepo(pool), []string{emailAdmin}, time.Hour)
 	server.Config.Handler = handler.NewRouter(handler.Deps{
-		Expenses:       service.NewExpenseService(repository.NewExpenseRepo(pool), cats, methods, people),
+		Expenses:       service.NewExpenseService(expenses, cats, methods, people),
+		Drafts:         service.NewDraftService(repository.NewDraftRepo(pool), expenses, cats, methods, people),
+		APIKeys:        service.NewAPIKeyService(repository.NewAPIKeyRepo(pool)),
 		Categories:     service.NewCategoryService(cats),
 		Recurring:      service.NewRecurringService(repository.NewRecurringRepo(pool), cats, methods, people),
 		Participants:   service.NewParticipantService(people),
@@ -132,8 +135,8 @@ var pmIDs = map[string]int64{"UPI": pmUPI, "CASH": pmCash}
 func reset(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `TRUNCATE sessions, expenses, recurring_expenses, subcategories, categories,
-		payment_methods, participants, accounts RESTART IDENTITY CASCADE`); err != nil {
+	if _, err := pool.Exec(ctx, `TRUNCATE sessions, draft_expenses, api_keys, expenses, recurring_expenses, subcategories,
+		categories, payment_methods, participants, accounts RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `

@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import AccountsPage from "./pages/AccountsPage";
 import AnalyticsPage from "./pages/AnalyticsPage";
+import ApiKeysPage from "./pages/ApiKeysPage";
+import DraftReviewPage from "./pages/DraftReviewPage";
+import DraftsPage from "./pages/DraftsPage";
 import ExpenseList from "./pages/ExpenseList";
 import ExpenseFormPage from "./pages/ExpenseFormPage";
 import CategoriesPage from "./pages/CategoriesPage";
@@ -9,6 +12,7 @@ import ParticipantsPage from "./pages/ParticipantsPage";
 import PaymentMethodsPage from "./pages/PaymentMethodsPage";
 import { ToastProvider } from "./components/Toast";
 import AccountSwitcher from "./components/AccountSwitcher";
+import { DraftCountProvider, useDraftCount } from "./components/DraftCount";
 import { useSession } from "./session";
 
 /**
@@ -27,6 +31,16 @@ function useCarriedFilters() {
   return carried;
 }
 
+/** "Drafts", with how many are waiting for review. */
+function DraftsLink() {
+  const { count } = useDraftCount();
+  return (
+    <NavLink to="/drafts">
+      Drafts{count ? <span className="nav-badge" aria-label={`${count} waiting`}>{count > 99 ? "99+" : count}</span> : null}
+    </NavLink>
+  );
+}
+
 export default function App() {
   const carried = useCarriedFilters();
   const { me, signOut } = useSession();
@@ -34,18 +48,21 @@ export default function App() {
   const needsAccount = me.isAdmin && !me.account;
   // on phones "+ Add expense" floats bottom-right; it would cover the form buttons, so hide it there
   const { pathname } = useLocation();
-  const onFormPage = pathname.startsWith("/expenses/");
+  const onFormPage = pathname.startsWith("/expenses/") || pathname.startsWith("/drafts/");
   return (
     <ToastProvider>
+      <DraftCountProvider>
       <header className={"app-header" + (onFormPage ? " no-fab" : "")}>
         <div className="container header-inner">
           <Link to="/" className="brand"><span className="logo">💰</span> Moneyball</Link>
           <nav>
             <NavLink to={{ pathname: "/", search: carried }} end>Expenses</NavLink>
             <NavLink to={{ pathname: "/analytics", search: carried }}>Analytics</NavLink>
+            <DraftsLink />
             <NavLink to="/categories">Categories</NavLink>
             <NavLink to="/payment-methods">Payment methods</NavLink>
             <NavLink to="/participants">Participants</NavLink>
+            {me.isAdmin && <NavLink to="/api-keys">API keys</NavLink>}
             {me.isAdmin && <NavLink to="/accounts">Accounts</NavLink>}
             <span className="who">
               <AccountSwitcher />
@@ -65,6 +82,9 @@ export default function App() {
           <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/expenses/new" element={<ExpenseFormPage />} />
           <Route path="/expenses/:id/edit" element={<ExpenseFormPage />} />
+          <Route path="/drafts" element={<DraftsPage />} />
+          <Route path="/drafts/:id" element={<DraftReviewPage />} />
+          <Route path="/api-keys" element={<ApiKeysPage />} />
           <Route path="/categories" element={<CategoriesPage />} />
           <Route path="/payment-methods" element={<PaymentMethodsPage />} />
           <Route path="/participants" element={<ParticipantsPage />} />
@@ -72,6 +92,7 @@ export default function App() {
         </Routes>
         )}
       </main>
+      </DraftCountProvider>
     </ToastProvider>
   );
 }

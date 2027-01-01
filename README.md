@@ -14,6 +14,7 @@ deploy/k8s Kubernetes manifests
 - [Production guide: Aiven + Google + Render](#production-guide-aiven-postgres--google-sign-in--render) (step by step, with every environment variable explained)
 - [Configuration](#configuration), [Tests](#tests), [API](#api-prefix-apiv1)
 - [Accounts and Google sign-in](#accounts-and-google-sign-in), [Rate limiting](#rate-limiting)
+- [Draft expenses API for other apps](#draft-expenses-api-for-other-apps)
 
 ## Run locally
 
@@ -156,6 +157,7 @@ make test-ui            # Vitest
 `POST/GET/PUT/DELETE /expenses[/{id}]`, `GET /expenses?page&pageSize&categoryId&subcategoryId&dateFrom&dateTo&categoryType&paymentMethodId&paidById&sort`,
 `GET /categories`, category/subcategory CRUD (categories have a `type`: `INCOME`, `EXPENSE` (default) or `INVESTMENT`), `GET /summary` (year-to-date, current-month and filtered totals; savings = income − expenses), CRUD on `/payment-methods` (cards carry bank, optional last 4 digits, nickname, owner, expiry, active flag) and `/participants`, `GET /payment-method-types`, plus `/healthz` and `/readyz`.
 `POST/GET/PUT/DELETE /recurring-expenses[/{id}]` (create a weekly/monthly series of 2–52 entries; give an end date *or* a count (end date ≤ 2 years from the start); `PUT` bulk-edits all entries and can lengthen/shorten the series, `DELETE` removes it), `GET /categories/{id}`.
+`GET /drafts`, `GET/PUT/DELETE /drafts/{id}`, `POST /drafts/{id}/approve` (review drafts sent by other apps), `GET/POST/DELETE /api-keys` (administrators), and `POST /integrations/drafts` for the sending app, see [Draft expenses API](#draft-expenses-api-for-other-apps).
 Required expense fields: `date`, `amount` (rupees), `categoryId`, `subcategoryId`; `paymentMethodId`, `paidById` (a participant) and `description` are optional.
 
 ## Deploy (Kubernetes)
@@ -243,6 +245,25 @@ Each limit allows a short burst (a third of the per-minute rate, at least 5). A 
 - If neither is set on Render or Fly.io, the server logs a warning at start-up, and all visitors then share one bucket.
 
 **Checking it on Render** (its forwarding layout is not documented, so verify): open the site from two different networks, for example your laptop and your phone on mobile data. Use up one network's allowance by reloading the sign-in page about 15 times until it answers 429. The other network must still load normally. If both are refused together, visitors share a bucket: raise the limits or change the hops setting.
+
+## Draft expenses API for other apps
+
+Another app can send expenses it found (an SMS reader, a bank feed) as **drafts**. People review them on the **Drafts** page, fix anything missing, then add them to the expenses or discard them. Nothing counts as an expense until it is approved. Details are in spec section 27.
+
+1. **Create a key.** Sign in as an administrator, open the account, go to **API keys** and create a key named after the app. Copy it straight away: it is shown once and only its hash is stored. A key belongs to one account and can only create drafts and read back the drafts it created.
+2. **Send a draft** (only `date` and `amount` are required):
+   ```bash
+   curl -X POST https://YOUR-APP.onrender.com/api/v1/integrations/drafts \
+     -H "Authorization: Bearer mb_YOUR_KEY" -H "Content-Type: application/json" \
+     -d '{"date":"2027-01-05","amount":450.50,"category":"Food","subcategory":"Groceries",
+          "paymentMethod":"UPI","paidBy":"Riju","description":"Weekly shop","externalId":"sms-123"}'
+   ```
+   Categories, subcategories, payment methods and payers can be given as ids (`categoryId`, …) or as names (matched ignoring case, within that account). A name that matches nothing is not an error: it is kept as a hint and shown at review.
+3. **Retry safely.** Give every item a stable `externalId`. Sending the same one again returns `200` with `"duplicate": true` (and the draft's current `status`) instead of creating another, and a draft that was approved or discarded never comes back.
+4. **Check on it:** `GET /api/v1/integrations/drafts/{id}` returns the draft with `status` (`PENDING`, `APPROVED`, `DISCARDED`) and, once approved, the `expenseId`.
+5. **Revoke** a key on the same page if it leaks; it stops working at once.
+
+Errors use the usual `{"error": {"code", "message"}}` body: `400` invalid data, `401` missing or revoked key, `409` too many pending drafts, `429` rate limited. Needs PostgreSQL 15 or newer (Aiven and the bundled `docker-compose.yml` are fine).
 
 ## Production database config (local only)
 

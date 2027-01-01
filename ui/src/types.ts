@@ -113,6 +113,56 @@ export interface Recurring {
   expenses: Expense[];
 }
 
+/** What the sending app called things that did not match a category, method or payer exactly. */
+export interface DraftHints { category?: string; subcategory?: string; paymentMethod?: string; paidBy?: string }
+
+export type DraftStatus = "PENDING" | "APPROVED" | "DISCARDED";
+
+/** An expense suggested by another app, waiting for someone to review it. */
+export interface Draft {
+  id: number;
+  date: string; // YYYY-MM-DD
+  amount: number; // rupees
+  category: Ref | null;
+  subcategory: Ref | null;
+  paymentMethod: PaymentMethodRef | null;
+  paidBy: Ref | null;
+  description: string;
+  source: string;
+  externalId: string;
+  hints: DraftHints;
+  /** true once it has the category and subcategory an expense needs */
+  ready: boolean;
+  status: DraftStatus;
+  expenseId: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DraftPage { items: Draft[]; page: number; pageSize: number; totalItems: number; totalPages: number }
+
+export interface DraftPayload {
+  date: string;
+  amount: string;
+  categoryId: number | null;
+  subcategoryId: number | null;
+  paymentMethodId: number | null;
+  paidById: number | null;
+  description: string;
+}
+
+/** A key another app uses to send drafts. The secret itself is only ever shown once, when it is created. */
+export interface ApiKey {
+  id: number;
+  name: string;
+  prefix: string;
+  createdBy: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+export interface NewApiKey extends ApiKey { secret: string }
+
 export interface Totals { income: number; expense: number; investment: number; savings: number }
 export interface Summary { ytd: Totals; month: Totals; filtered: Totals }
 
