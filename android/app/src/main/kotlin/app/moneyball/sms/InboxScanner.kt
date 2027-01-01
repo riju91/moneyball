@@ -9,6 +9,7 @@ class ScanResult(val read: Int, val drafts: Int, val skipped: Int, val alreadySe
 /** Reads the messages already on the phone, for the days before the app was set up. */
 object InboxScanner {
     fun scan(context: Context, days: Int): ScanResult {
+        CatalogSync.refreshIfStale(context) // so the drafts made now already use the account's own names
         val since = System.currentTimeMillis() - days * 24L * 3600 * 1000
         var read = 0; var drafts = 0; var skipped = 0; var seen = 0
         val scan = ScanState()

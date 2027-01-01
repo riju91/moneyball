@@ -48,6 +48,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed.intValue++
+        val app = applicationContext
+        Thread { CatalogSync.refreshIfStale(app) }.start()
     }
 }
 

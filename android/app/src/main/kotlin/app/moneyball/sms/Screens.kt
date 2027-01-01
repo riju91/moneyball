@@ -251,9 +251,17 @@ fun SetupScreen(onBack: () -> Unit, onChanged: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = !busy, onClick = {
                     val clean = checkedUrl() ?: return@Button
+                    // the lists belong to one account: another server or key means another list
+                    if (clean != prefs.baseUrl || key != prefs.apiKey) prefs.clearCatalog()
                     prefs.baseUrl = clean; prefs.apiKey = key; prefs.source = source; prefs.pausedReason = null
                     Db.get(ctx).makeDueNow(); SendWorker.schedule(ctx)
-                    url = clean; message = "Saved."; onChanged()
+                    url = clean; message = "Saved. Loading your categories…"; onChanged()
+                    busy = true
+                    scope.launch {
+                        val o = withContext(Dispatchers.IO) { CatalogSync.refresh(ctx) }
+                        message = "Saved. " + (if (o.ok) "Loaded " else "") + o.message
+                        busy = false; onChanged()
+                    }
                 }) { Text("Save") }
                 OutlinedButton(enabled = !busy && key.isNotBlank(), onClick = {
                     val clean = checkedUrl() ?: return@OutlinedButton
@@ -286,6 +294,14 @@ fun RulesScreen(onBack: () -> Unit) {
             )
             OutlinedTextField(debit, { debit = it }, label = { Text("Payments") }, minLines = 8, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(credit, { credit = it }, label = { Text("Money received (only used when switched on in Settings)") }, minLines = 4, modifier = Modifier.fillMaxWidth())
+            prefs.catalog()?.let { cat ->
+                val unknown = (RulesText.parse(debit).rules + RulesText.parse(credit).rules).map { it.category }.distinct().filter { !cat.hasCategory(it) }
+                if (unknown.isNotEmpty()) Text(
+                    "Not among your Moneyball categories: ${unknown.joinToString(", ")}. These still arrive, as hints to fix when reviewing, " +
+                        "unless their subcategory is found in exactly one of your categories.",
+                    color = Amber, fontSize = 13.sp,
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     val d = RulesText.parse(debit); val c = RulesText.parse(credit)
@@ -311,11 +327,35 @@ fun SettingsScreen(onBack: () -> Unit, onChanged: () -> Unit) {
     var allowed by remember { mutableStateOf(prefs.allowedSenders.joinToString(", ")) }
     var blocked by remember { mutableStateOf(prefs.blockedSenders.joinToString(", ")) }
     var message by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    var listNote by remember { mutableStateOf<String?>(null) }
+    var refreshing by remember { mutableStateOf(false) }
+    var listsAt by remember { mutableStateOf(prefs.catalogAt) }
 
     fun split(s: String) = s.split(",", "\n").map { Senders.normalize(it) }.filter { it.isNotEmpty() }.toSet()
 
     Page("Settings", onBack) {
         Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Your categories and payment methods", fontWeight = FontWeight.SemiBold)
+                    val cat = prefs.catalog()
+                    Text(
+                        if (cat == null) "Not loaded. Guesses use your rules alone, and the server decides what matches."
+                        else CatalogSync.summary(cat) + " Loaded " + DateUtils.getRelativeTimeSpanString(listsAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) + ".",
+                        color = Grey, fontSize = 13.sp,
+                    )
+                    Text("With them, a guess is written in your own category names and a card is matched to yours. They are kept encrypted on this phone and never sent anywhere.", color = Grey, fontSize = 12.sp)
+                    OutlinedButton(enabled = prefs.configured && !refreshing, onClick = {
+                        refreshing = true; listNote = "Loading…"
+                        scope.launch {
+                            val o = withContext(Dispatchers.IO) { CatalogSync.refresh(ctx) }
+                            listNote = (if (o.ok) "Loaded " else "") + o.message; listsAt = prefs.catalogAt; refreshing = false
+                        }
+                    }) { Text("Refresh now") }
+                    listNote?.let { Text(it, color = Purple, fontSize = 13.sp) }
+                }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 12.dp)) { Text("Include money received", fontWeight = FontWeight.SemiBold); Text("Salary, refunds, interest and cashback", color = Grey, fontSize = 13.sp) }
                 Switch(credits, { credits = it; prefs.includeCredits = it })

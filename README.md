@@ -158,7 +158,7 @@ make test-ui            # Vitest
 `POST/GET/PUT/DELETE /expenses[/{id}]`, `GET /expenses?page&pageSize&categoryId&subcategoryId&dateFrom&dateTo&categoryType&paymentMethodId&paidById&sort`,
 `GET /categories`, category/subcategory CRUD (categories have a `type`: `INCOME`, `EXPENSE` (default) or `INVESTMENT`), `GET /summary` (year-to-date, current-month and filtered totals; savings = income − expenses), CRUD on `/payment-methods` (cards carry bank, optional last 4 digits, nickname, owner, expiry, active flag) and `/participants`, `GET /payment-method-types`, plus `/healthz` and `/readyz`.
 `POST/GET/PUT/DELETE /recurring-expenses[/{id}]` (create a weekly/monthly series of 2–52 entries; give an end date *or* a count (end date ≤ 2 years from the start); `PUT` bulk-edits all entries and can lengthen/shorten the series, `DELETE` removes it), `GET /categories/{id}`.
-`GET /drafts`, `GET/PUT/DELETE /drafts/{id}`, `POST /drafts/{id}/approve` (review drafts sent by other apps), `GET/POST/DELETE /api-keys` (administrators), and `POST /integrations/drafts` for the sending app, see [Draft expenses API](#draft-expenses-api-for-other-apps).
+`GET /drafts`, `GET/PUT/DELETE /drafts/{id}`, `POST /drafts/{id}/approve` (review drafts sent by other apps), `GET/POST/DELETE /api-keys` (administrators), and `POST /integrations/drafts` plus `GET /integrations/reference` for the sending app, see [Draft expenses API](#draft-expenses-api-for-other-apps).
 Required expense fields: `date`, `amount` (rupees), `categoryId`, `subcategoryId`; `paymentMethodId`, `paidById` (a participant) and `description` are optional.
 
 ## Deploy (Kubernetes)
@@ -262,8 +262,9 @@ Another app can send expenses it found (an SMS reader, a bank feed) as **drafts*
    Categories, subcategories, payment methods and payers can be given as ids (`categoryId`, …) or as names (matched ignoring case, within that account). A name that matches nothing is not an error: it is kept as a hint and shown at review.
    A payment method can also be named by kind: `"paymentMethodType":"CREDIT_CARD","paymentMethodLast4":"1234"` picks the one active method of that type (and digits). `paymentMethodType` is one of `UPI`, `CASH`, `NET_BANKING`, `CREDIT_CARD`, `DEBIT_CARD`, `WALLET`, `OTHER`; an unknown type or digits that are not four digits are a `400`.
 3. **Retry safely.** Give every item a stable `externalId`. Sending the same one again returns `200` with `"duplicate": true` (and the draft's current `status`) instead of creating another, and a draft that was approved or discarded never comes back.
-4. **Check on it:** `GET /api/v1/integrations/drafts/{id}` returns the draft with `status` (`PENDING`, `APPROVED`, `DISCARDED`) and, once approved, the `expenseId`.
-5. **Revoke** a key on the same page if it leaks; it stops working at once.
+4. **Ask what names to use:** `GET /api/v1/integrations/reference` (same `Authorization: Bearer` key) returns the account's categories with their subcategories and types, and its active payment methods (`id`, `type`, display `name`, `bankName`, `last4`, `nickname`). A sender can use it to guess in the account's own words, and should send **names** from it rather than ids: a name that has since gone is kept as a hint, while a stale id is refused. Nothing else about the account is in it (no amounts, entries, owners or expiry dates).
+5. **Check on it:** `GET /api/v1/integrations/drafts/{id}` returns the draft with `status` (`PENDING`, `APPROVED`, `DISCARDED`) and, once approved, the `expenseId`.
+6. **Revoke** a key on the same page if it leaks; it stops working at once.
 
 Errors use the usual `{"error": {"code", "message"}}` body: `400` invalid data, `401` missing or revoked key, `409` too many pending drafts, `429` rate limited. Needs PostgreSQL 15 or newer (Aiven and the bundled `docker-compose.yml` are fine).
 
@@ -288,6 +289,8 @@ Set `ANDROID_HOME` to your SDK if it is not the Homebrew location, or put `sdk.d
 4. Optional: tap **Last 30 days** to turn texts already on the phone into drafts. Running it again never creates duplicates.
 
 **What you will see:** each bank text becomes a draft within seconds (a notification says so and opens the Drafts page). The Home screen lists what was sent, what is waiting, and what was skipped and why (an OTP, a promotion, a credit, a failed payment). If the server is unreachable, drafts wait and are retried; if the key is revoked, sending stops with a banner until you enter a new key.
+
+**Your own category and payment method names:** when the key is saved, and again whenever the app opens (at most every 6 hours), it fetches your account's categories and payment methods from `/api/v1/integrations/reference`. Guesses are then written in your own names: a rule that says `Dining` finds your "Food & Dining", a payee named like one of your subcategories is filed there, and a card or UPI text is matched to your own method by kind, card digits and bank. The lists are stored encrypted on the phone and are never sent anywhere; **Settings** shows what is loaded and has **Refresh now**. Against an older server that lacks the route, the app still works and guesses from its rules alone.
 
 **Tune it:** **Category rules** is a plain-text list, one rule per line, `words > Category > Subcategory > Name`, written with your own category names (a name Moneyball does not know still arrives, as a hint you fix when reviewing). **Settings** has switches for money received and ATM withdrawals (both off by default), and lists of extra or blocked senders.
 

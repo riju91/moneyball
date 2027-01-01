@@ -58,6 +58,7 @@ class SmsParser(private val settings: ParserSettings = ParserSettings(), private
                 methodType = instrument.type, methodLast4 = instrument.last4.takeIf { instrument.type?.isCard == true },
                 methodName = name, bank = bank,
                 externalId = externalId(sender, sms.body, ordinal), sender = sender,
+                counterparty = counterparty,
             ),
         )
     }

@@ -19,6 +19,7 @@ class SendWorker(context: Context, params: WorkerParameters) : Worker(context, p
         val prefs = Prefs.get(applicationContext)
         val db = Db.get(applicationContext)
         if (!prefs.configured || prefs.pausedReason != null) return Result.success()
+        CatalogSync.refreshIfStale(applicationContext) // best effort; never blocks sending on failure
 
         var sent = 0
         var lastSummary = ""

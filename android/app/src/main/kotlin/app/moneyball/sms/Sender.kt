@@ -6,25 +6,33 @@ import java.net.URL
 
 class HttpResult(val status: Int?, val retryAfter: String?, val body: String)
 
-/** The one network call the app makes: POST a draft. Redirects are never followed, so the key can't be handed elsewhere. */
+/** The two network calls the app makes: POST a draft, and GET the reference list. Redirects are never followed, so the key can't be handed elsewhere. */
 object Sender {
-    fun postDraft(baseUrl: String, apiKey: String, json: String): HttpResult {
+    fun postDraft(baseUrl: String, apiKey: String, json: String): HttpResult =
+        exchange(baseUrl, apiKey, "/api/v1/integrations/drafts", "POST", json, maxBody = 2_000)
+
+    /** The account's own categories and payment methods, for guessing in its words. Read only. */
+    fun getReference(baseUrl: String, apiKey: String): HttpResult =
+        exchange(baseUrl, apiKey, "/api/v1/integrations/reference", "GET", null, maxBody = 1_000_000)
+
+    private fun exchange(baseUrl: String, apiKey: String, path: String, method: String, json: String?, maxBody: Int): HttpResult {
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL("$baseUrl/api/v1/integrations/drafts").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
+            conn = (URL(baseUrl + path).openConnection() as HttpURLConnection).apply {
+                requestMethod = method
                 connectTimeout = 15_000
                 readTimeout = 30_000 // a sleeping free-plan server can take a while to wake
                 instanceFollowRedirects = false
-                doOutput = true
+                doOutput = json != null
                 setRequestProperty("Authorization", "Bearer $apiKey")
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                if (json != null) setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "application/json")
             }
-            conn.outputStream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+            if (json != null) conn.outputStream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
             val status = conn.responseCode
             val stream = if (status >= 400) conn.errorStream else conn.inputStream
-            val body = stream?.use { s -> s.readBytes().toString(Charsets.UTF_8).take(2000) } ?: ""
+            // a reply cut at the limit is not valid JSON, so it is refused rather than half used
+            val body = stream?.use { s -> s.readBytes().toString(Charsets.UTF_8).take(maxBody) } ?: ""
             HttpResult(status, conn.getHeaderField("Retry-After"), body)
         } catch (_: IOException) {
             HttpResult(null, null, "")

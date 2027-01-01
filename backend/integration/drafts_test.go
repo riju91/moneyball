@@ -839,3 +839,97 @@ func TestDraftNeedsAnAccountSelected(t *testing.T) {
 		t.Errorf("keys with no account: %d", r.Status)
 	}
 }
+
+// ---- the reference list a sending app uses to guess ----
+
+const referencePath = "/api/v1/integrations/reference"
+
+func TestReferenceListsTheKeysOwnAccountOnly(t *testing.T) {
+	f := seed(t)
+	bravo := seedBravo(t)
+	_, secret := newKey(t, "sms-app")
+
+	r := callKey(t, secret, "GET", referencePath, nil)
+	if r.Status != 200 {
+		t.Fatalf("%d %s", r.Status, r.Raw)
+	}
+	cats := r.Body["categories"].([]any)
+	var food map[string]any
+	for _, c := range cats {
+		if c.(map[string]any)["name"] == "Food" {
+			food = c.(map[string]any)
+		}
+	}
+	if food == nil || id(food["id"]) != f.food || food["type"] != "EXPENSE" {
+		t.Fatalf("Food missing or wrong: %s", r.Raw)
+	}
+	subs := map[string]int64{}
+	for _, s := range food["subcategories"].([]any) {
+		subs[s.(map[string]any)["name"].(string)] = id(s.(map[string]any)["id"])
+	}
+	if subs["Dining"] != f.dining || subs["Groceries"] != f.groceries {
+		t.Errorf("subcategories %v", subs)
+	}
+	methods := map[int64]map[string]any{}
+	for _, m := range r.Body["paymentMethods"].([]any) {
+		methods[id(m.(map[string]any)["id"])] = m.(map[string]any)
+	}
+	if len(methods) != 5 || methods[pmCredit]["last4"] != "1234" || methods[pmCredit]["type"] != "CREDIT_CARD" {
+		t.Errorf("payment methods %s", r.Raw)
+	}
+
+	// nothing of the other account shows: its ids, its method, its text
+	if _, leaked := methods[bravo.pm]; leaked {
+		t.Errorf("another account's payment method is listed")
+	}
+	for _, c := range cats {
+		if id(c.(map[string]any)["id"]) == bravo.cat {
+			t.Errorf("another account's category is listed: %s", r.Raw)
+		}
+	}
+	// no personal detail: owner names, expiry dates, amounts, descriptions
+	for _, bad := range []string{"belongsTo", "expiryDate", "Riju", "Maddy", "bravo secret", "amount"} {
+		if strings.Contains(string(r.Raw), bad) {
+			t.Errorf("the list exposes %q", bad)
+		}
+	}
+}
+
+func TestReferenceOffersOnlyActivePaymentMethodsAndFollowsChanges(t *testing.T) {
+	seed(t)
+	_, secret := newKey(t, "sms-app")
+	call(t, "PUT", fmt.Sprintf("/api/v1/payment-methods/%d", pmCash), map[string]any{"type": "CASH", "isActive": false})
+	r := callKey(t, secret, "GET", referencePath, nil)
+	for _, m := range r.Body["paymentMethods"].([]any) {
+		if id(m.(map[string]any)["id"]) == pmCash {
+			t.Errorf("an inactive method is offered: %s", r.Raw)
+		}
+	}
+	// a category added later shows on the next call: the list is live, never cached
+	call(t, "POST", "/api/v1/categories", map[string]any{"name": "Pets", "type": "EXPENSE"})
+	r = callKey(t, secret, "GET", referencePath, nil)
+	found := false
+	for _, c := range r.Body["categories"].([]any) {
+		found = found || c.(map[string]any)["name"] == "Pets"
+	}
+	if !found {
+		t.Errorf("a new category is missing: %s", r.Raw)
+	}
+}
+
+func TestReferenceNeedsALiveKey(t *testing.T) {
+	seed(t)
+	keyID, secret := newKey(t, "sms-app")
+	for name, tok := range map[string]string{"none": "", "made up": "mb_" + strings.Repeat("A", 43)} {
+		if r := callKey(t, tok, "GET", referencePath, nil); r.Status != 401 {
+			t.Errorf("%s: %d", name, r.Status)
+		}
+	}
+	if r := callAs(t, tokAdmin, "GET", referencePath, nil); r.Status != 401 {
+		t.Errorf("a session on the key route: %d", r.Status)
+	}
+	call(t, "DELETE", fmt.Sprintf("/api/v1/api-keys/%d", keyID), nil)
+	if r := callKey(t, secret, "GET", referencePath, nil); r.Status != 401 {
+		t.Errorf("a revoked key: %d", r.Status)
+	}
+}

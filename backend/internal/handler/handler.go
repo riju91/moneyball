@@ -64,11 +64,12 @@ func NewRouter(d Deps) http.Handler {
 		r.Use(apiLimit)
 
 		// Other apps create drafts here with an API key (Authorization: Bearer). A key works
-		// on these two routes only, and a browser session works on neither.
+		// on these three routes only, and a browser session works on neither.
 		r.Route("/integrations", func(r chi.Router) {
 			r.Use(h.requireAPIKey)
 			r.Post("/drafts", h.createDraftFromKey)
 			r.Get("/drafts/{id}", h.getDraftFromKey)
+			r.Get("/reference", h.getReferenceFromKey)
 		})
 
 		// everything below is for the browser: cookie session plus the CSRF header

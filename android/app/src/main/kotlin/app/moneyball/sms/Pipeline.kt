@@ -34,8 +34,10 @@ object Pipeline {
         val extId = SmsParser.externalId(sender, sms.body, ordinal)
         return when (val r = SmsParser(prefs.parserSettings()).parse(sms, ordinal)) {
             is ParseResult.Candidate -> {
-                val json = DraftJson.body(r.draft, prefs.source)
-                if (db.insertQueued(extId, sender, sms.receivedAtMillis, summary(r.draft), json)) Handled.NEW_DRAFT else Handled.ALREADY_SEEN
+                // put the guess into the account's own words when its lists are on the phone
+                val draft = prefs.catalog()?.refine(r.draft) ?: r.draft
+                val json = DraftJson.body(draft, prefs.source)
+                if (db.insertQueued(extId, sender, sms.receivedAtMillis, summary(draft), json)) Handled.NEW_DRAFT else Handled.ALREADY_SEEN
             }
             is ParseResult.Ignored -> {
                 // texts from people and shops are not bank messages: they are not even listed

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import app.moneyball.sms.parser.Catalog
 import app.moneyball.sms.parser.DefaultRules
 import app.moneyball.sms.parser.ParserSettings
 import app.moneyball.sms.parser.RulesText
@@ -63,6 +64,43 @@ class Prefs private constructor(context: Context) {
         set(v) = plain.edit().putLong("lastSync", v).apply()
 
     val configured: Boolean get() = baseUrl.isNotBlank() && apiKey.isNotBlank()
+
+    // ---- the account's own categories and payment methods, used only to guess better ----
+
+    /** When the list was last loaded, and when a load was last tried (so a failing server is not asked on every screen). */
+    var catalogAt: Long
+        get() = plain.getLong("catalogAt", 0L)
+        private set(v) = plain.edit().putLong("catalogAt", v).apply()
+
+    var catalogTriedAt: Long
+        get() = plain.getLong("catalogTriedAt", 0L)
+        set(v) = plain.edit().putLong("catalogTriedAt", v).apply()
+
+    private var cachedFor: String? = null
+    private var cachedCatalog: Catalog? = null
+
+    /** Kept in the encrypted store with the key: payment method names carry bank names and card digits. */
+    @Synchronized
+    fun catalog(): Catalog? {
+        val json = secret?.getString("catalog", null) ?: return null
+        if (json != cachedFor) { cachedCatalog = Catalog.fromJson(json); cachedFor = json }
+        return cachedCatalog
+    }
+
+    @Synchronized
+    fun saveCatalog(json: String) {
+        secret?.edit()?.putString("catalog", json)?.apply()
+        catalogAt = System.currentTimeMillis()
+        cachedFor = null
+    }
+
+    /** The list belongs to one account: forget it when the server or the key changes. */
+    @Synchronized
+    fun clearCatalog() {
+        secret?.edit()?.remove("catalog")?.apply()
+        plain.edit().remove("catalogAt").remove("catalogTriedAt").apply()
+        cachedFor = null; cachedCatalog = null
+    }
 
     fun parserSettings(): ParserSettings {
         val debit = RulesText.parse(debitRulesText).rules.ifEmpty { DefaultRules.debit }

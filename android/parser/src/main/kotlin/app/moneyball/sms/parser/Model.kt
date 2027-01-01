@@ -47,6 +47,8 @@ data class DraftCandidate(
     /** stable across retries and rescans, so the server never creates two drafts for one message */
     val externalId: String,
     val sender: String,
+    /** who was paid (or paid us), exactly as found in the text; null when the text named nobody */
+    val counterparty: String? = null,
 )
 
 sealed interface ParseResult {
