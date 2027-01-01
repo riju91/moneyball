@@ -1,4 +1,4 @@
-.PHONY: help dev dev-google run-idp run-backend run-ui psql seed-demo check-ports db-up db-down db-local test test-unit test-integration test-ui build docker docker-single android-test android-apk android-release
+.PHONY: help dev dev-google run-idp run-backend run-ui psql seed-demo check-ports db-up db-down db-local test test-unit test-integration test-ui build docker docker-single android-test android-apk android-release android-emulator android-run android-stop
 .DEFAULT_GOAL := help
 
 # Homebrew's Go, Node and (keg-only) PostgreSQL, so `make` works without editing your PATH
@@ -78,6 +78,29 @@ android-apk:      ## Android SMS app: build the debug APK (android/app/build/out
 	cd android && $(ANDROID_ENV) ./gradlew :app:assembleDebug
 android-release:  ## Android SMS app: build the UNSIGNED release APK; signing it is up to you
 	cd android && $(ANDROID_ENV) ./gradlew :app:assembleRelease
+
+# ---- Android emulator: rebuild and reload the app in one step ----
+ANDROID_SDK := $(or $(wildcard /opt/homebrew/share/android-commandlinetools),$(ANDROID_HOME))
+ANDROID_AVD ?= moneyball_test
+ANDROID_PKG := app.moneyball.sms
+ADB         := $(ANDROID_SDK)/platform-tools/adb
+android-emulator: ## Start the emulator (ANDROID_AVD=moneyball_test) and wait until it has booted; does nothing if one is running
+	@if [ "$$($(ADB) devices | grep -c -w device)" -gt 0 ]; then echo "An emulator or phone is already connected."; else \
+	  [ -x "$(ANDROID_SDK)/emulator/emulator" ] || { echo "Android emulator not found under $(ANDROID_SDK); see the README's Android section."; exit 1; }; \
+	  mkdir -p android/build; echo "Starting $(ANDROID_AVD)..."; \
+	  (nohup $(ANDROID_SDK)/emulator/emulator -avd $(ANDROID_AVD) -no-snapshot > android/build/emulator.log 2>&1 &) ; \
+	  $(ADB) wait-for-device; \
+	  until [ "$$($(ADB) shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do sleep 2; done; \
+	  echo "Emulator is up."; \
+	fi
+android-run: android-apk android-emulator ## Rebuild the debug app, start the emulator if needed, reinstall (keeps settings), grant SMS permissions and open it
+	$(ADB) install -r android/app/build/outputs/apk/debug/app-debug.apk
+	@for p in RECEIVE_SMS READ_SMS POST_NOTIFICATIONS; do $(ADB) shell pm grant $(ANDROID_PKG) android.permission.$$p; done
+	$(ADB) shell am force-stop $(ANDROID_PKG)
+	$(ADB) shell am start -n $(ANDROID_PKG)/.MainActivity
+	@echo "In the app, use http://10.0.2.2:$(BACKEND_PORT) as the server address for a backend on this Mac."
+android-stop:     ## Close the emulator
+	$(ADB) emu kill
 psql:             ## Open psql on the local dev database
 	psql "$(LOCAL_DB)"
 

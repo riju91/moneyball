@@ -294,6 +294,8 @@ Set `ANDROID_HOME` to your SDK if it is not the Homebrew location, or put `sdk.d
 
 **Tune it:** **Category rules** is edited with pickers once your lists are loaded: for each rule, the words to look for, then a category and subcategory chosen from your own Moneyball lists (so a rule can only point at something that exists), an optional name to show, and a switch to also look in the rest of the message. Use Move up / Move down to put specific rules first; the first match wins. A rule whose category you later delete is shown in amber and guesses nothing until you pick another. Load your lists first (Settings → Refresh now, or save the key). **Settings** has switches for money received and ATM withdrawals (both off by default), and lists of extra or blocked senders.
 
+**Reloading the app on the emulator after a change:** `make android-run` rebuilds the debug app, starts the emulator if none is running (`ANDROID_AVD=moneyball_test` by default; `make android-emulator` starts it alone), reinstalls the app keeping its saved server and key, grants the SMS and notification permissions and opens it. `make android-stop` closes the emulator.
+
 **Trying it on an emulator** with a local backend: `adb emu sms send VM-HDFCBK "Sent Rs.450.00 From HDFC Bank A/C *1234 To SWIGGY On 01/01/27 Ref 123456789012"`, and use `http://10.0.2.2:<backend port>` as the server address (plain http is allowed only in debug builds, and only for that address, `localhost` and `127.0.0.1`).
 
 ## Production database config (local only)
