@@ -175,9 +175,7 @@ button, a, select { touch-action: manipulation; -webkit-tap-highlight-color: tra
 .key-secret { padding: 16px 18px; margin-bottom: 16px; border-left: 6px solid #f59e0b; background: #fffbeb; display: flex; flex-direction: column; gap: 10px; }
 .key-secret .secret-row { display: flex; gap: 10px; align-items: flex-start; }
 .key-secret code, .key-secret pre { flex: 1; min-width: 0; margin: 0; padding: 10px 12px; background: #fff; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; overflow-x: auto; word-break: break-all; white-space: pre-wrap; }
-.key-row.revoked { opacity: .6; }
 .key-row .prefix { margin-left: 6px; padding: 1px 6px; border-radius: 6px; background: #f1f5f9; font-size: 12px; }
-.revoked-chip { margin-left: 8px; background: #fee2e2; color: #b91c1c; border-color: #fecaca; font-size: 12px; padding: 1px 8px; }
 
 @media (max-width: 760px) {
   body { font-size: 15px; }

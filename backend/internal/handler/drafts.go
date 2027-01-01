@@ -315,11 +315,10 @@ type apiKeyResponse struct {
 	CreatedBy  string     `json:"createdBy"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	LastUsedAt *time.Time `json:"lastUsedAt"`
-	RevokedAt  *time.Time `json:"revokedAt"`
 }
 
 func toAPIKeyResponse(k *domain.APIKey) apiKeyResponse {
-	return apiKeyResponse{k.ID, k.Name, k.Prefix, k.CreatedBy, k.CreatedAt, k.LastUsedAt, k.RevokedAt}
+	return apiKeyResponse{k.ID, k.Name, k.Prefix, k.CreatedBy, k.CreatedAt, k.LastUsedAt}
 }
 
 func (h *Handler) listAPIKeys(w http.ResponseWriter, r *http.Request) {

@@ -527,17 +527,57 @@ func TestRevokingAKeyStopsItAtOnce(t *testing.T) {
 	if r := callKey(t, secret, "GET", draftsPath+"/1", nil); r.Status != 401 {
 		t.Errorf("reading after revoking: %d", r.Status)
 	}
-	// revoking twice is harmless, and the list shows what happened
-	if r := call(t, "DELETE", fmt.Sprintf("/api/v1/api-keys/%d", keyID), nil); r.Status != 204 {
-		t.Errorf("second revoke: %d", r.Status)
+	// the key is gone from the list and from the table, and revoking it again says so
+	if r := call(t, "DELETE", fmt.Sprintf("/api/v1/api-keys/%d", keyID), nil); r.Status != 404 {
+		t.Errorf("second revoke: %d (want 404)", r.Status)
 	}
-	list := listAs(t, tokAdmin, "/api/v1/api-keys")
-	if len(list) != 1 || list[0].(map[string]any)["revokedAt"] == nil {
+	if list := listAs(t, tokAdmin, "/api/v1/api-keys"); len(list) != 0 {
 		t.Errorf("list %v", list)
+	}
+	var rows int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM api_keys`).Scan(&rows); err != nil || rows != 0 {
+		t.Errorf("rows left in api_keys: %d (%v)", rows, err)
 	}
 	// the draft made while the key worked is still there for review
 	if n := len(pendingDrafts(t, tokRiju)); n != 1 {
 		t.Errorf("%d drafts", n)
+	}
+}
+
+// Keys revoked before keys were deleted are still in some databases: they must stay unusable, unlisted and uncounted.
+func TestOldRevokedRowsStayHiddenAndDoNotCount(t *testing.T) {
+	seed(t)
+	_, secret := newKey(t, "old-bot")
+	if _, err := pool.Exec(context.Background(), `UPDATE api_keys SET revoked_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	if r := submitDraft(t, secret, map[string]any{"date": "2027-01-05", "amount": 1}); r.Status != 401 {
+		t.Errorf("an old revoked key: %d (want 401)", r.Status)
+	}
+	if list := listAs(t, tokAdmin, "/api/v1/api-keys"); len(list) != 0 {
+		t.Errorf("an old revoked key is listed: %v", list)
+	}
+	// the limit (20) counts live keys only: an old revoked row does not take a place
+	for i := 0; i < 20; i++ {
+		if r := call(t, "POST", "/api/v1/api-keys", map[string]any{"name": fmt.Sprintf("bot-%d", i)}); r.Status != 201 {
+			t.Fatalf("key %d: %d %s", i+1, r.Status, r.Raw)
+		}
+	}
+	if r := call(t, "POST", "/api/v1/api-keys", map[string]any{"name": "one-too-many"}); r.Status != 409 {
+		t.Errorf("the 21st live key: %d (want 409)", r.Status)
+	}
+}
+
+func TestRevokingKeepsTheDraftsItSent(t *testing.T) {
+	seed(t)
+	keyID, secret := newKey(t, "bot")
+	submitDraft(t, secret, map[string]any{"date": "2027-01-05", "amount": 1})
+	if r := call(t, "DELETE", fmt.Sprintf("/api/v1/api-keys/%d", keyID), nil); r.Status != 204 {
+		t.Fatalf("revoke: %d", r.Status)
+	}
+	var drafts, unlinked int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*), count(*) FILTER (WHERE api_key_id IS NULL) FROM draft_expenses`).Scan(&drafts, &unlinked); err != nil || drafts != 1 || unlinked != 1 {
+		t.Errorf("drafts %d, unlinked %d (%v)", drafts, unlinked, err)
 	}
 }
 
@@ -551,7 +591,7 @@ func TestKeyListNeverExposesSecretsAndStoresOnlyAHash(t *testing.T) {
 	}
 	list := listAs(t, tokAdmin, "/api/v1/api-keys")
 	k := list[0].(map[string]any)
-	if k["lastUsedAt"] == nil || k["prefix"] != secret[:8] || k["createdBy"] != emailAdmin || k["revokedAt"] != nil {
+	if k["lastUsedAt"] == nil || k["prefix"] != secret[:8] || k["createdBy"] != emailAdmin {
 		t.Errorf("key %v", k)
 	}
 	var stored string

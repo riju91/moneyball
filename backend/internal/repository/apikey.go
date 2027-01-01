@@ -35,8 +35,8 @@ func (r *APIKeyRepo) List(ctx context.Context) ([]domain.APIKey, error) {
 		return nil, err
 	}
 	rows, err := r.pool.Query(ctx, `
-SELECT id, name, prefix, created_by, created_at, last_used_at, revoked_at
-FROM api_keys WHERE account_id = $1 ORDER BY created_at DESC, id DESC`, acct)
+SELECT id, name, prefix, created_by, created_at, last_used_at
+FROM api_keys WHERE account_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC, id DESC`, acct)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +44,7 @@ FROM api_keys WHERE account_id = $1 ORDER BY created_at DESC, id DESC`, acct)
 	out := []domain.APIKey{}
 	for rows.Next() {
 		var k domain.APIKey
-		if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.CreatedBy, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt); err != nil {
+		if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.CreatedBy, &k.CreatedAt, &k.LastUsedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, k)
@@ -57,7 +57,9 @@ func (r *APIKeyRepo) Revoke(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	tag, err := r.pool.Exec(ctx, `UPDATE api_keys SET revoked_at = COALESCE(revoked_at, now()) WHERE id = $1 AND account_id = $2`, id, acct)
+	// the row is deleted, not flagged: a revoked key leaves nothing behind. Drafts it sent keep existing
+	// (their api_key_id is set to NULL by the foreign key).
+	tag, err := r.pool.Exec(ctx, `DELETE FROM api_keys WHERE id = $1 AND account_id = $2`, id, acct)
 	if err != nil {
 		return err
 	}

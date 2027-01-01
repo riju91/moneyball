@@ -38,7 +38,7 @@ export default function ApiKeysPage() {
   }
 
   async function revoke(k: ApiKey) {
-    if (!window.confirm(`Revoke "${k.name}"? Apps using it will stop working immediately. Drafts it already sent stay in the review list.`)) return;
+    if (!window.confirm(`Revoke "${k.name}"? Apps using it will stop working immediately, and the key is deleted for good. Drafts it already sent stay in the review list.`)) return;
     try {
       await api.revokeApiKey(k.id);
       if (fresh?.id === k.id) setFresh(null);
@@ -94,15 +94,14 @@ export default function ApiKeysPage() {
         <section className="card" aria-label="API keys">
           <ul className="simple-list">
             {keys.map((k) => (
-              <li key={k.id} className={"sub-row key-row" + (k.revokedAt ? " revoked" : "")}>
+              <li key={k.id} className="sub-row key-row">
                 <span className="name">
                   🔑 {k.name} <code className="prefix">{k.prefix}…</code>
-                  {k.revokedAt && <span className="chip revoked-chip">Revoked</span>}
                   <span className="muted small person-email">
                     Created {when(k.createdAt)}{k.createdBy ? ` by ${k.createdBy}` : ""} · last used {when(k.lastUsedAt)}
                   </span>
                 </span>
-                {!k.revokedAt && <button className="link-btn del" onClick={() => revoke(k)} aria-label={`Revoke key ${k.name}`}>Revoke</button>}
+                <button className="link-btn del" onClick={() => revoke(k)} aria-label={`Revoke key ${k.name}`}>Revoke</button>
               </li>
             ))}
           </ul>

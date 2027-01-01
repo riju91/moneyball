@@ -480,7 +480,7 @@ func TestListingKeysNeverReturnsSecrets(t *testing.T) {
 	k := newFakeKeys()
 	now := time.Now()
 	k.list = []domain.APIKey{{ID: 1, Name: "a", Prefix: "mb_aaaaa", CreatedBy: "admin@example.com", CreatedAt: now, LastUsedAt: &now},
-		{ID: 2, Name: "b", Prefix: "mb_bbbbb", CreatedAt: now, RevokedAt: &now}}
+		{ID: 2, Name: "b", Prefix: "mb_bbbbb", CreatedAt: now}}
 	rec := doAs(t, draftRouter(&fakeDrafts{}, k), tokAdmin, "GET", "/api/v1/api-keys", "")
 	if rec.Code != 200 {
 		t.Fatalf("%d", rec.Code)
@@ -493,8 +493,11 @@ func TestListingKeysNeverReturnsSecrets(t *testing.T) {
 	}
 	var out []map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
-	if len(out) != 2 || out[1]["revokedAt"] == nil || out[0]["lastUsedAt"] == nil {
+	if len(out) != 2 || out[0]["lastUsedAt"] == nil {
 		t.Errorf("list %v", out)
+	}
+	if _, has := out[1]["revokedAt"]; has {
+		t.Errorf("a key no longer has a revoked state: %v", out[1])
 	}
 }
 

@@ -159,7 +159,6 @@ export interface ApiKey {
   createdBy: string;
   createdAt: string;
   lastUsedAt: string | null;
-  revokedAt: string | null;
 }
 export interface NewApiKey extends ApiKey { secret: string }
 

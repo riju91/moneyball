@@ -264,7 +264,7 @@ Another app can send expenses it found (an SMS reader, a bank feed) as **drafts*
 3. **Retry safely.** Give every item a stable `externalId`. Sending the same one again returns `200` with `"duplicate": true` (and the draft's current `status`) instead of creating another, and a draft that was approved or discarded never comes back.
 4. **Ask what names to use:** `GET /api/v1/integrations/reference` (same `Authorization: Bearer` key) returns the account's categories with their subcategories and types, and its active payment methods (`id`, `type`, display `name`, `bankName`, `last4`, `nickname`). A sender can use it to guess in the account's own words, and should send **names** from it rather than ids: a name that has since gone is kept as a hint, while a stale id is refused. Nothing else about the account is in it (no amounts, entries, owners or expiry dates).
 5. **Check on it:** `GET /api/v1/integrations/drafts/{id}` returns the draft with `status` (`PENDING`, `APPROVED`, `DISCARDED`) and, once approved, the `expenseId`.
-6. **Revoke** a key on the same page if it leaks; it stops working at once.
+6. **Revoke** a key on the same page if it leaks; it stops working at once and is deleted, so it no longer appears in the list. Drafts it already sent stay.
 
 Errors use the usual `{"error": {"code", "message"}}` body: `400` invalid data, `401` missing or revoked key, `409` too many pending drafts, `429` rate limited. Needs PostgreSQL 15 or newer (Aiven and the bundled `docker-compose.yml` are fine).
 

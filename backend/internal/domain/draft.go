@@ -156,7 +156,6 @@ type APIKey struct {
 	CreatedBy  string
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
-	RevokedAt  *time.Time
 }
 
 // APIKeyPrincipal is who a valid key stands for.
@@ -182,11 +181,11 @@ type APIKeyRepository interface {
 	// Create, List, Revoke and CountActive work in the account of the context.
 	Create(ctx context.Context, name, prefix, keyHash, createdBy string) (*APIKey, error)
 	List(ctx context.Context) ([]APIKey, error)
-	// Revoke is ErrNotFound for an unknown key and a no-op for one already revoked.
+	// Revoke deletes the key: ErrNotFound for an unknown one, including one already revoked.
 	Revoke(ctx context.Context, id int64) error
 	CountActive(ctx context.Context) (int, error)
 	// FindActive looks a key up by hash in every account (the caller is not signed in yet).
-	// Revoked or unknown keys are ErrNotFound. It also notes the time of use.
+	// Revoked (deleted) or unknown keys are ErrNotFound. It also notes the time of use.
 	FindActive(ctx context.Context, keyHash string) (*APIKeyPrincipal, error)
 }
 

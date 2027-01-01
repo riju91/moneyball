@@ -301,21 +301,21 @@ describe("draft review page", () => {
 
 const key = (over: Partial<ApiKey> = {}): ApiKey => ({
   id: 1, name: "SMS reader", prefix: "mb_AbCdEf", createdBy: "admin@example.com", createdAt: "2027-01-02T10:00:00Z",
-  lastUsedAt: null, revokedAt: null, ...over,
+  lastUsedAt: null, ...over,
 });
 
 describe("API keys page", () => {
   it("lists keys without ever showing a secret", async () => {
-    vi.spyOn(api, "apiKeys").mockResolvedValue([key(), key({ id: 2, name: "Old bot", prefix: "mb_XyZ123", revokedAt: "2027-01-03T10:00:00Z", lastUsedAt: "2027-01-02T12:00:00Z" })]);
+    vi.spyOn(api, "apiKeys").mockResolvedValue([key(), key({ id: 2, name: "Old bot", prefix: "mb_XyZ123", lastUsedAt: "2027-01-02T12:00:00Z" })]);
     renderAt("/api-keys");
     expect(await screen.findByText(/SMS reader/)).toBeInTheDocument();
     expect(screen.getByText("mb_AbCdEf…")).toBeInTheDocument();
     expect(screen.getByText("mb_XyZ123…")).toBeInTheDocument();
-    expect(screen.getByText("Revoked")).toBeInTheDocument();
+    expect(screen.queryByText("Revoked")).toBeNull(); // there is no revoked state any more
     expect(screen.getByText(/last used never/)).toBeInTheDocument();
-    // only the live key can be revoked
+    // every listed key is live and can be revoked
     expect(screen.getByRole("button", { name: "Revoke key SMS reader" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Revoke key Old bot" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Revoke key Old bot" })).toBeInTheDocument();
     expect(screen.queryByTestId("api-secret")).toBeNull();
   });
 
