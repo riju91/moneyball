@@ -179,6 +179,15 @@ func TestIntegrationExplicitSourceIsKept(t *testing.T) {
 	}
 }
 
+func TestIntegrationPassesTheMethodTypeAndDigits(t *testing.T) {
+	d := &fakeDrafts{}
+	rec := doKey(draftRouter(d, newFakeKeys()), keySecret, "POST", "/api/v1/integrations/drafts",
+		`{"date":"2027-01-05","amount":5,"paymentMethodType":"CREDIT_CARD","paymentMethodLast4":"1234"}`)
+	if rec.Code != 201 || d.submitted == nil || d.submitted.PaymentMethodType != "CREDIT_CARD" || d.submitted.PaymentMethodLast4 != "1234" {
+		t.Errorf("status %d, submission %+v", rec.Code, d.submitted)
+	}
+}
+
 func TestIntegrationRepeatIsOKNotCreated(t *testing.T) {
 	d := &fakeDrafts{duplicate: true}
 	rec := doKey(draftRouter(d, newFakeKeys()), keySecret, "POST", "/api/v1/integrations/drafts", goodDraftBody)

@@ -65,12 +65,16 @@ type DraftSubmission struct {
 	Subcategory     string
 	PaymentMethodID *int64
 	PaymentMethod   string
-	PaidByID        *int64
-	PaidBy          string
-	Description     string
-	Source          string
-	ExternalID      string
-	APIKeyID        *int64
+	// PaymentMethodType (and, for cards, PaymentMethodLast4) is a second way to name a method when
+	// the sender knows what kind it was but not what it is called, e.g. a credit card ending 1234.
+	PaymentMethodType  string
+	PaymentMethodLast4 string
+	PaidByID           *int64
+	PaidBy             string
+	Description        string
+	Source             string
+	ExternalID         string
+	APIKeyID           *int64
 }
 
 // DraftInput is a draft ready to store: references already resolved to ids.

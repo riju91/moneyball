@@ -129,7 +129,10 @@ type draftEnv struct {
 	exp    *fakeExpenseRepo
 }
 
-func newDraftEnv() draftEnv {
+func newDraftEnv() draftEnv { return newDraftEnvWith() }
+
+// newDraftEnvWith is newDraftEnv plus some extra payment methods.
+func newDraftEnvWith(extra ...domain.PaymentMethod) draftEnv {
 	d := &dDrafts{}
 	e := &fakeExpenseRepo{existing: &domain.Expense{ID: 99, AmountPaise: 4500}}
 	methods := &dMethods{ms: []domain.PaymentMethod{
@@ -139,6 +142,7 @@ func newDraftEnv() draftEnv {
 		{ID: 4, Type: domain.PMCash, Nickname: "Wallet", IsActive: true},
 		{ID: 5, Type: domain.PMWallet, Nickname: "Wallet", IsActive: true}, // same nickname twice: ambiguous
 	}}
+	methods.ms = append(methods.ms, extra...)
 	people := &dPeople{ps: []domain.Participant{{ID: 1, Name: "Riju"}, {ID: 2, Name: "Maddy"}}}
 	return draftEnv{NewDraftService(d, e, &dCats{cats: draftCats()}, methods, people), d, e}
 }
@@ -345,6 +349,82 @@ func TestSubmitPaymentMethodNameRules(t *testing.T) {
 			t.Errorf("%s: want a hint, got %+v", name, out)
 		case c.wantID != 0 && (out.PaymentMethodID == nil || *out.PaymentMethodID != c.wantID):
 			t.Errorf("%s: got %+v", name, out)
+		}
+	}
+}
+
+func TestSubmitPaymentMethodByTypeAndLastDigits(t *testing.T) {
+	second := domain.PaymentMethod{ID: 6, Type: domain.PMCreditCard, BankName: "ICICI", Last4: "9001", IsActive: true}
+	cases := map[string]struct {
+		name, typ, last4 string
+		wantID           int64  // 0 = not resolved
+		wantHint         string // expected hint when not resolved
+	}{
+		"card type and its digits":                      {"", "CREDIT_CARD", "4321", 2, ""},
+		"the other card by its digits":                  {"", "CREDIT_CARD", "9001", 6, ""},
+		"type is case-insensitive":                      {"", "credit_card", "4321", 2, ""},
+		"two active cards, no digits":                   {"", "CREDIT_CARD", "", 0, "Credit Card"},
+		"digits that no card has":                       {"", "CREDIT_CARD", "1111", 0, "Credit Card ••1111"},
+		"an inactive card is never matched":             {"", "CREDIT_CARD", "7754", 0, "Credit Card ••7754"},
+		"a debit card that does not exist":              {"", "DEBIT_CARD", "4321", 0, "Debit Card ••4321"},
+		"the only UPI method":                           {"", "UPI", "", 1, ""},
+		"digits are ignored for non-cards":              {"", "UPI", "1234", 1, ""},
+		"the only cash method":                          {"", "CASH", "", 4, ""},
+		"the only wallet":                               {"", "WALLET", "", 5, ""},
+		"no method of that type":                        {"", "NET_BANKING", "", 0, "Net Banking"},
+		"a name that matches nothing, a type that does": {"Amex Gold", "CREDIT_CARD", "4321", 2, ""},
+		"a name that matches beats the type":            {"GPay UPI", "CREDIT_CARD", "4321", 1, ""},
+		"an unmatched name stays the hint":              {"Amex Gold", "CREDIT_CARD", "1111", 0, "Amex Gold"},
+	}
+	for name, c := range cases {
+		env := newDraftEnvWith(second)
+		in := goodSubmission()
+		in.PaymentMethod, in.PaymentMethodType, in.PaymentMethodLast4 = c.name, c.typ, c.last4
+		out := submit(t, env, in)
+		switch {
+		case c.wantID == 0 && (out.PaymentMethodID != nil || out.Hints.PaymentMethod != c.wantHint):
+			t.Errorf("%s: want hint %q, got id=%v hint=%q", name, c.wantHint, out.PaymentMethodID, out.Hints.PaymentMethod)
+		case c.wantID != 0 && (out.PaymentMethodID == nil || *out.PaymentMethodID != c.wantID || out.Hints.PaymentMethod != ""):
+			t.Errorf("%s: got %+v", name, out)
+		}
+	}
+}
+
+func TestSubmitOnlyOneCardMeansTheTypeIsEnough(t *testing.T) {
+	env := newDraftEnv() // one active credit card (the Axis one is inactive)
+	in := goodSubmission()
+	in.PaymentMethodType = "CREDIT_CARD"
+	out := submit(t, env, in)
+	if out.PaymentMethodID == nil || *out.PaymentMethodID != 2 {
+		t.Errorf("got %+v", out)
+	}
+}
+
+func TestSubmitPaymentMethodIDBeatsTheType(t *testing.T) {
+	env := newDraftEnv()
+	id := int64(1)
+	in := goodSubmission()
+	in.PaymentMethodID, in.PaymentMethodType, in.PaymentMethodLast4 = &id, "CREDIT_CARD", "4321"
+	out := submit(t, env, in)
+	if out.PaymentMethodID == nil || *out.PaymentMethodID != 1 {
+		t.Errorf("got %+v", out)
+	}
+}
+
+func TestSubmitRefusesAnUnknownTypeOrBadDigits(t *testing.T) {
+	for field, in := range map[string]domain.DraftSubmission{
+		"paymentMethodType":  {PaymentMethodType: "BITCOIN"},
+		"paymentMethodLast4": {PaymentMethodType: "CREDIT_CARD", PaymentMethodLast4: "12a4"},
+	} {
+		in.Date, in.AmountPaise = goodSubmission().Date, goodSubmission().AmountPaise
+		_, _, err := newDraftEnv().svc.Submit(context.Background(), in)
+		fieldErr(t, err, field)
+	}
+	for _, digits := range []string{"123", "12345", "١٢٣٤"} {
+		in := goodSubmission()
+		in.PaymentMethodLast4 = digits
+		if _, _, err := newDraftEnv().svc.Submit(context.Background(), in); err == nil {
+			t.Errorf("digits %q were accepted", digits)
 		}
 	}
 }

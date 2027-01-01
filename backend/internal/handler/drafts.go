@@ -23,11 +23,15 @@ type draftSubmitRequest struct {
 	Subcategory     string      `json:"subcategory"`
 	PaymentMethodID *int64      `json:"paymentMethodId"`
 	PaymentMethod   string      `json:"paymentMethod"`
-	PaidByID        *int64      `json:"paidById"`
-	PaidBy          string      `json:"paidBy"`
-	Description     string      `json:"description"`
-	Source          string      `json:"source"`
-	ExternalID      string      `json:"externalId"`
+	// PaymentMethodType is UPI, CASH, NET_BANKING, CREDIT_CARD, DEBIT_CARD, WALLET or OTHER; with
+	// PaymentMethodLast4 it picks a method when the name does not.
+	PaymentMethodType  string `json:"paymentMethodType"`
+	PaymentMethodLast4 string `json:"paymentMethodLast4"`
+	PaidByID           *int64 `json:"paidById"`
+	PaidBy             string `json:"paidBy"`
+	Description        string `json:"description"`
+	Source             string `json:"source"`
+	ExternalID         string `json:"externalId"`
 }
 
 // parseDateAmount reads the two fields every draft payload has.
@@ -62,6 +66,7 @@ func (r draftSubmitRequest) toSubmission() (domain.DraftSubmission, *domain.Vali
 	in := domain.DraftSubmission{
 		CategoryID: r.CategoryID, Category: r.Category, SubcategoryID: r.SubcategoryID, Subcategory: r.Subcategory,
 		PaymentMethodID: r.PaymentMethodID, PaymentMethod: r.PaymentMethod, PaidByID: r.PaidByID, PaidBy: r.PaidBy,
+		PaymentMethodType: r.PaymentMethodType, PaymentMethodLast4: r.PaymentMethodLast4,
 		Description: r.Description, Source: r.Source, ExternalID: r.ExternalID,
 	}
 	in.Date, in.AmountPaise = parseDateAmount(r.Date, r.Amount, ve)

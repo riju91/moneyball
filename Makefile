@@ -1,4 +1,4 @@
-.PHONY: help dev dev-google run-idp run-backend run-ui psql seed-demo check-ports db-up db-down db-local test test-unit test-integration test-ui build docker docker-single
+.PHONY: help dev dev-google run-idp run-backend run-ui psql seed-demo check-ports db-up db-down db-local test test-unit test-integration test-ui build docker docker-single android-test android-apk android-release
 .DEFAULT_GOAL := help
 
 # Homebrew's Go, Node and (keg-only) PostgreSQL, so `make` works without editing your PATH
@@ -69,6 +69,15 @@ run-backend:      ## Only the API with the local config (auto-migrates the local
 run-ui:           ## Only the UI dev server
 	@cd ui && [ -d node_modules ] || npm install
 	cd ui && VITE_API_TARGET=http://localhost:$(BACKEND_PORT) npm run dev -- --port $(UI_PORT) --strictPort
+ANDROID_ENV = JAVA_HOME=$(or $(wildcard /opt/homebrew/opt/openjdk@17),$(JAVA_HOME)) \
+  ANDROID_HOME=$(or $(wildcard /opt/homebrew/share/android-commandlinetools),$(ANDROID_HOME)) \
+  PATH=$(or $(wildcard /opt/homebrew/opt/openjdk@17/bin),/usr/bin):$$PATH
+android-test:     ## Android SMS app: run the parser's unit tests (no Android SDK needed beyond the JDK)
+	cd android && $(ANDROID_ENV) ./gradlew :parser:test
+android-apk:      ## Android SMS app: build the debug APK (android/app/build/outputs/apk/debug)
+	cd android && $(ANDROID_ENV) ./gradlew :app:assembleDebug
+android-release:  ## Android SMS app: build the UNSIGNED release APK; signing it is up to you
+	cd android && $(ANDROID_ENV) ./gradlew :app:assembleRelease
 psql:             ## Open psql on the local dev database
 	psql "$(LOCAL_DB)"
 

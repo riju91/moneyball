@@ -141,6 +141,59 @@ func TestDraftJourneyFromAppToExpense(t *testing.T) {
 	}
 }
 
+func TestPaymentMethodCanBeFoundByTypeAndLastDigits(t *testing.T) {
+	seed(t) // account 1 has UPI, Cash, Net Banking, an HDFC credit card ••1234 and an SBI debit card ••5678
+	_, secret := newKey(t, "sms-app")
+	cases := map[string]struct {
+		body   map[string]any
+		wantID int64
+		hint   string
+	}{
+		"credit card by digits":       {map[string]any{"paymentMethodType": "CREDIT_CARD", "paymentMethodLast4": "1234"}, pmCredit, ""},
+		"debit card by digits":        {map[string]any{"paymentMethodType": "DEBIT_CARD", "paymentMethodLast4": "5678"}, pmDebit, ""},
+		"the only credit card":        {map[string]any{"paymentMethodType": "CREDIT_CARD"}, pmCredit, ""},
+		"UPI":                         {map[string]any{"paymentMethodType": "UPI"}, pmUPI, ""},
+		"type in lower case":          {map[string]any{"paymentMethodType": "upi"}, pmUPI, ""},
+		"the wrong digits are a hint": {map[string]any{"paymentMethodType": "CREDIT_CARD", "paymentMethodLast4": "9999"}, 0, "Credit Card ••9999"},
+		"no such method is a hint":    {map[string]any{"paymentMethodType": "WALLET"}, 0, "Wallet"},
+		"a name that fits wins":       {map[string]any{"paymentMethod": "Cash", "paymentMethodType": "UPI"}, pmCash, ""},
+	}
+	n := 0
+	for name, c := range cases {
+		n++
+		body := map[string]any{"date": "2027-01-05", "amount": 10, "externalId": fmt.Sprintf("m-%d", n)}
+		for k, v := range c.body {
+			body[k] = v
+		}
+		r := submitDraft(t, secret, body)
+		if r.Status != 201 {
+			t.Errorf("%s: %d %s", name, r.Status, r.Raw)
+			continue
+		}
+		if got := refID(r.Body["paymentMethod"]); got != c.wantID {
+			t.Errorf("%s: method %d, want %d (%s)", name, got, c.wantID, r.Raw)
+		}
+		if h, _ := r.Body["hints"].(map[string]any)["paymentMethod"].(string); h != c.hint {
+			t.Errorf("%s: hint %q, want %q", name, h, c.hint)
+		}
+	}
+	// a typo in the type is the sender's bug, not imperfect data
+	for name, body := range map[string]map[string]any{
+		"unknown type": {"paymentMethodType": "BITCOIN"},
+		"bad digits":   {"paymentMethodType": "CREDIT_CARD", "paymentMethodLast4": "12"},
+	} {
+		body["date"], body["amount"] = "2027-01-05", 10
+		if r := submitDraft(t, secret, body); r.Status != 400 {
+			t.Errorf("%s: %d %s", name, r.Status, r.Raw)
+		}
+	}
+	// a card in another account is never matched
+	seedBravo(t)
+	if r := submitDraft(t, secret, map[string]any{"date": "2027-01-05", "amount": 10, "paymentMethodType": "UPI", "externalId": "iso"}); refID(r.Body["paymentMethod"]) != pmUPI {
+		t.Errorf("isolation: %s", r.Raw)
+	}
+}
+
 func TestDraftWithMissingPiecesIsFixedDuringReview(t *testing.T) {
 	f := seed(t)
 	_, secret := newKey(t, "bank-feed")

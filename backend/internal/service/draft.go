@@ -52,6 +52,14 @@ func (s *draftService) Submit(ctx context.Context, in domain.DraftSubmission) (*
 	checkLen(ve, "description", in.Description, MaxDescription)
 	checkLen(ve, "source", in.Source, domain.MaxSourceLen)
 	checkLen(ve, "externalId", in.ExternalID, domain.MaxExternalIDLen)
+	in.PaymentMethodType = strings.ToUpper(strings.TrimSpace(in.PaymentMethodType))
+	in.PaymentMethodLast4 = strings.TrimSpace(in.PaymentMethodLast4)
+	if in.PaymentMethodType != "" && !domain.IsValidPaymentMethodType(in.PaymentMethodType) {
+		ve.Add("paymentMethodType", "must be one of "+strings.Join(domain.PaymentMethodTypes, ", "))
+	}
+	if in.PaymentMethodLast4 != "" && !isFourDigits(in.PaymentMethodLast4) {
+		ve.Add("paymentMethodLast4", "must be exactly 4 digits")
+	}
 	for field, v := range map[string]string{"category": in.Category, "subcategory": in.Subcategory,
 		"paymentMethod": in.PaymentMethod, "paidBy": in.PaidBy} {
 		checkLen(ve, field, strings.TrimSpace(v), domain.MaxHintLen)
@@ -201,23 +209,68 @@ func (s *draftService) resolveMethod(methods []domain.PaymentMethod, in domain.D
 		return
 	}
 	name := strings.TrimSpace(in.PaymentMethod)
-	if name == "" {
+	if name != "" {
+		var match *domain.PaymentMethod
+		count := 0
+		for i := range methods {
+			m := &methods[i]
+			if m.IsActive && (sameName(m.Nickname, name) || sameName(m.Label(), name)) {
+				match, count = m, count+1
+			}
+		}
+		if count == 1 {
+			id := match.ID
+			out.PaymentMethodID = &id
+			return
+		}
+	}
+	// the name did not settle it (or there was none): try the kind of method, and a card's last digits
+	if m := methodByType(methods, in.PaymentMethodType, in.PaymentMethodLast4); m != nil {
+		id := m.ID
+		out.PaymentMethodID = &id
 		return
+	}
+	switch {
+	case name != "":
+		out.Hints.PaymentMethod = name // none, or too many, to be sure which
+	case in.PaymentMethodType != "":
+		out.Hints.PaymentMethod = domain.PaymentMethodLabel(in.PaymentMethodType, "", "", in.PaymentMethodLast4)
+	}
+}
+
+// methodByType finds the one active method of the given type (and, for cards, ending in last4).
+// It answers nil unless exactly one fits, so a guess is never made between two cards.
+func methodByType(methods []domain.PaymentMethod, typ, last4 string) *domain.PaymentMethod {
+	if typ == "" {
+		return nil
+	}
+	if !domain.IsCardType(typ) {
+		last4 = "" // only cards have digits; a sender that adds some anyway is not wrong
 	}
 	var match *domain.PaymentMethod
 	count := 0
 	for i := range methods {
 		m := &methods[i]
-		if m.IsActive && (sameName(m.Nickname, name) || sameName(m.Label(), name)) {
+		if m.IsActive && m.Type == typ && (last4 == "" || m.Last4 == last4) {
 			match, count = m, count+1
 		}
 	}
 	if count == 1 {
-		id := match.ID
-		out.PaymentMethodID = &id
-		return
+		return match
 	}
-	out.Hints.PaymentMethod = name // none, or too many, to be sure which
+	return nil
+}
+
+func isFourDigits(s string) bool {
+	if len(s) != 4 {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *draftService) resolvePayer(people []domain.Participant, in domain.DraftSubmission, out *domain.DraftInput, ve *domain.ValidationError) {

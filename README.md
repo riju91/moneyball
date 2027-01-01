@@ -15,6 +15,7 @@ deploy/k8s Kubernetes manifests
 - [Configuration](#configuration), [Tests](#tests), [API](#api-prefix-apiv1)
 - [Accounts and Google sign-in](#accounts-and-google-sign-in), [Rate limiting](#rate-limiting)
 - [Draft expenses API for other apps](#draft-expenses-api-for-other-apps)
+- [Android SMS reader app](#android-sms-reader-app)
 
 ## Run locally
 
@@ -259,11 +260,38 @@ Another app can send expenses it found (an SMS reader, a bank feed) as **drafts*
           "paymentMethod":"UPI","paidBy":"Riju","description":"Weekly shop","externalId":"sms-123"}'
    ```
    Categories, subcategories, payment methods and payers can be given as ids (`categoryId`, …) or as names (matched ignoring case, within that account). A name that matches nothing is not an error: it is kept as a hint and shown at review.
+   A payment method can also be named by kind: `"paymentMethodType":"CREDIT_CARD","paymentMethodLast4":"1234"` picks the one active method of that type (and digits). `paymentMethodType` is one of `UPI`, `CASH`, `NET_BANKING`, `CREDIT_CARD`, `DEBIT_CARD`, `WALLET`, `OTHER`; an unknown type or digits that are not four digits are a `400`.
 3. **Retry safely.** Give every item a stable `externalId`. Sending the same one again returns `200` with `"duplicate": true` (and the draft's current `status`) instead of creating another, and a draft that was approved or discarded never comes back.
 4. **Check on it:** `GET /api/v1/integrations/drafts/{id}` returns the draft with `status` (`PENDING`, `APPROVED`, `DISCARDED`) and, once approved, the `expenseId`.
 5. **Revoke** a key on the same page if it leaks; it stops working at once.
 
 Errors use the usual `{"error": {"code", "message"}}` body: `400` invalid data, `401` missing or revoked key, `409` too many pending drafts, `429` rate limited. Needs PostgreSQL 15 or newer (Aiven and the bundled `docker-compose.yml` are fine).
+
+## Android SMS reader app
+
+`android/` holds a small app that reads bank and UPI texts on your phone and sends each expense to the draft API above, so you only review and approve on the **Drafts** page. It only sends: it has no expense list and keeps no copy of your data. The text of a message never leaves the phone, only the amount, date, merchant, a guessed category and the payment method. Details are in spec section 28.
+
+**Build it** (needs JDK 17 and the Android SDK with platform 36, for example from Android Studio, or `brew install openjdk@17 gradle` and `brew install --cask android-commandlinetools`):
+```bash
+make android-test      # the parser's 47 unit tests, on any JVM
+make android-apk       # debug APK: android/app/build/outputs/apk/debug/app-debug.apk
+make android-release   # UNSIGNED release APK; sign it yourself (keys are not in this repo)
+```
+Set `ANDROID_HOME` to your SDK if it is not the Homebrew location, or put `sdk.dir=…` in `android/local.properties` (gitignored).
+
+**Install on your phone:** copy the APK over and open it, allowing installs from that source. Google Play does not accept an app that reads SMS, so this is sideload only.
+
+**Set up:**
+1. In the web app, as an administrator, open the account and create a key on **API keys** (name it, for example, "my phone"). Copy it.
+2. Open the app, **Server & key**: enter your site address (`https://…`, it must be HTTPS) and the key. **Test connection** should say "Connected". Save.
+3. Allow SMS access on the Home screen. On Android 13 and later, if it says the setting is restricted, open the app's info page, tap the ⋮ menu, choose **Allow restricted settings**, then try again.
+4. Optional: tap **Last 30 days** to turn texts already on the phone into drafts. Running it again never creates duplicates.
+
+**What you will see:** each bank text becomes a draft within seconds (a notification says so and opens the Drafts page). The Home screen lists what was sent, what is waiting, and what was skipped and why (an OTP, a promotion, a credit, a failed payment). If the server is unreachable, drafts wait and are retried; if the key is revoked, sending stops with a banner until you enter a new key.
+
+**Tune it:** **Category rules** is a plain-text list, one rule per line, `words > Category > Subcategory > Name`, written with your own category names (a name Moneyball does not know still arrives, as a hint you fix when reviewing). **Settings** has switches for money received and ATM withdrawals (both off by default), and lists of extra or blocked senders.
+
+**Trying it on an emulator** with a local backend: `adb emu sms send VM-HDFCBK "Sent Rs.450.00 From HDFC Bank A/C *1234 To SWIGGY On 01/01/27 Ref 123456789012"`, and use `http://10.0.2.2:<backend port>` as the server address (plain http is allowed only in debug builds, and only for that address, `localhost` and `127.0.0.1`).
 
 ## Production database config (local only)
 
