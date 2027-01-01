@@ -40,10 +40,55 @@ func (m *refMethods) List(_ context.Context, activeOnly bool) ([]domain.PaymentM
 	}, m.err
 }
 
+type refRules struct {
+	domain.CategoryRuleService
+	err error
+}
+
+func (r refRules) List(context.Context) ([]domain.CategoryRule, error) {
+	sub := int64(10)
+	return []domain.CategoryRule{
+		{ID: 7, Position: 1, Keywords: []string{"swiggy", "zomato"}, CategoryID: 1, CategoryName: "Food", CategoryType: domain.TypeExpense,
+			SubcategoryID: &sub, SubcategoryName: "Groceries", Merchant: "Food delivery"},
+		{ID: 8, Position: 2, Keywords: []string{"salary"}, CategoryID: 2, CategoryName: "Salary", CategoryType: domain.TypeIncome, Anywhere: true},
+	}, r.err
+}
+
 func referenceRouter(c domain.CategoryService, m domain.PaymentMethodService) http.Handler {
-	return NewRouter(Deps{Auth: testAuth(), Expenses: &fakeExpenses{}, Categories: c, PaymentMethods: m,
+	return NewRouter(Deps{Auth: testAuth(), Expenses: &fakeExpenses{}, Categories: c, PaymentMethods: m, CategoryRules: refRules{},
 		Pinger: failPinger{}, Drafts: &fakeDrafts{}, APIKeys: newFakeKeys()})
 }
+
+func TestReferenceCarriesTheRulesInOrderByName(t *testing.T) {
+	rec := doKey(referenceRouter(refCats{}, &refMethods{}), keySecret, "GET", "/api/v1/integrations/reference", "")
+	var got referenceResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.CategoryRules) != 2 {
+		t.Fatalf("rules: %+v", got.CategoryRules)
+	}
+	a, b := got.CategoryRules[0], got.CategoryRules[1]
+	if strings.Join(a.Keywords, ",") != "swiggy,zomato" || a.Category != "Food" || a.Subcategory != "Groceries" || a.Merchant != "Food delivery" || a.Anywhere || a.Direction != "SPENT" {
+		t.Errorf("first rule: %+v", a)
+	}
+	if b.Category != "Salary" || b.Subcategory != "" || !b.Anywhere || b.Direction != "RECEIVED" {
+		t.Errorf("second rule: %+v", b)
+	}
+}
+
+func TestReferenceWithNoRulesListsAnEmptyArray(t *testing.T) {
+	h := NewRouter(Deps{Auth: testAuth(), Expenses: &fakeExpenses{}, Categories: refCats{}, PaymentMethods: &refMethods{},
+		CategoryRules: emptyRules{}, Pinger: failPinger{}, Drafts: &fakeDrafts{}, APIKeys: newFakeKeys()})
+	rec := doKey(h, keySecret, "GET", "/api/v1/integrations/reference", "")
+	if !strings.Contains(rec.Body.String(), `"categoryRules":[]`) {
+		t.Errorf("a server with no rules must say so with [], so an app does not fall back to its own: %s", rec.Body)
+	}
+}
+
+type emptyRules struct{ domain.CategoryRuleService }
+
+func (emptyRules) List(context.Context) ([]domain.CategoryRule, error) { return nil, nil }
 
 func TestReferenceListsCategoriesAndActiveMethodsForAKey(t *testing.T) {
 	m := &refMethods{}

@@ -26,7 +26,7 @@ object CatalogSync {
                 else { prefs.saveCatalog(r.body); Outcome(true, summary(c)) }
             }
             401, 403 -> Outcome(false, "The server refused the key.")
-            404, 405 -> Outcome(false, "This server has no reference list yet. It needs the latest Moneyball version; until then guesses use your rules alone.")
+            404, 405 -> Outcome(false, "This server has no reference list yet. It needs the latest Moneyball version; until then guesses use the app's built-in rules alone.")
             null -> Outcome(false, "Could not reach the server.")
             else -> Outcome(false, "The server answered ${r.status}.")
         }
@@ -42,5 +42,9 @@ object CatalogSync {
         refresh(context)
     }
 
-    fun summary(c: Catalog) = "${c.categories.size} categories, ${c.subcategoryCount} subcategories and ${c.methods.size} payment methods."
+    fun summary(c: Catalog): String {
+        val base = "${c.categories.size} categories, ${c.subcategoryCount} subcategories and ${c.methods.size} payment methods"
+        val n = c.rules?.size ?: return "$base."
+        return "$base, and $n ${if (n == 1) "rule" else "rules"}."
+    }
 }

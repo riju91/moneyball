@@ -6,6 +6,9 @@ class CatalogSub(val id: Long, val name: String)
 class CatalogCategory(val id: Long, val name: String, val type: String, val subs: List<CatalogSub>)
 class CatalogMethod(val id: Long, val type: MethodType, val name: String, val bank: String, val last4: String, val nickname: String)
 
+/** One of the account's rules as the server lists it (names, not ids), for money spent ([Direction.DEBIT]) or received. */
+class CatalogRule(val rule: CategoryRule, val direction: Direction)
+
 /**
  * The account's own categories and payment methods, as the server lists them for a key
  * (`GET /api/v1/integrations/reference`). [refine] uses it to put a guess into the account's real
@@ -16,8 +19,15 @@ class CatalogMethod(val id: Long, val type: MethodType, val name: String, val ba
  * being shown words the account does not have. It sends **names**, never ids: a name that has gone
  * away since the list was fetched becomes a harmless hint at review, while a stale id would be
  * refused and leave a draft stuck.
+ *
+ * The account's category [rules] come in the same reply, in the order they are tried. They are null only
+ * when the server does not send rules at all (an older server); an account with no rules has an empty list,
+ * and the app then uses no rules rather than its own.
  */
-class Catalog(val categories: List<CatalogCategory>, val methods: List<CatalogMethod>) {
+class Catalog(val categories: List<CatalogCategory>, val methods: List<CatalogMethod>, val rules: List<CatalogRule>? = null) {
+
+    /** The server's rules for this direction, in the order they are tried; null when the server sent no rules. */
+    fun rulesFor(direction: Direction): List<CategoryRule>? = rules?.filter { it.direction == direction }?.map { it.rule }
 
     val subcategoryCount: Int get() = categories.sumOf { it.subs.size }
 
@@ -173,7 +183,21 @@ class Catalog(val categories: List<CatalogCategory>, val methods: List<CatalogMe
                     m["bankName"] as? String ?: "", m["last4"] as? String ?: "", m["nickname"] as? String ?: "",
                 )
             }
-            return Catalog(categories, methods)
+            // absent = an older server; present (even empty) = the account's own rules
+            val rules = (root["categoryRules"] as? List<*>)?.mapNotNull { x ->
+                val m = x as? Map<*, *> ?: return@mapNotNull null
+                val words = (m["keywords"] as? List<*>).orEmpty().mapNotNull { (it as? String)?.trim()?.takeIf { w -> w.isNotEmpty() } }
+                val category = (m["category"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                if (words.isEmpty()) return@mapNotNull null
+                CatalogRule(
+                    CategoryRule(
+                        words, category, (m["subcategory"] as? String)?.trim()?.ifEmpty { null },
+                        (m["merchant"] as? String)?.trim()?.ifEmpty { null }, m["anywhere"] == true,
+                    ),
+                    if ((m["direction"] as? String)?.uppercase() == "RECEIVED") Direction.CREDIT else Direction.DEBIT,
+                )
+            }
+            return Catalog(categories, methods, rules)
         }
     }
 }

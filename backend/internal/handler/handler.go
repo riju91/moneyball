@@ -20,6 +20,7 @@ import (
 type Deps struct {
 	Expenses       domain.ExpenseService
 	Categories     domain.CategoryService
+	CategoryRules  domain.CategoryRuleService
 	Recurring      domain.RecurringService
 	Participants   domain.ParticipantService
 	PaymentMethods domain.PaymentMethodService
@@ -134,6 +135,13 @@ func NewRouter(d Deps) http.Handler {
 					r.Get("/categories/{id}", h.getCategory)
 					r.Put("/categories/{id}", h.updateCategory)
 					r.Delete("/categories/{id}", h.deleteCategory)
+					// rules are edited by anyone in the account, like the categories they point at
+					r.Get("/category-rules", h.listCategoryRules)
+					r.Post("/category-rules", h.createCategoryRule)
+					r.Post("/category-rules/reorder", h.reorderCategoryRules)
+					r.Get("/category-rules/{id}", h.getCategoryRule)
+					r.Put("/category-rules/{id}", h.updateCategoryRule)
+					r.Delete("/category-rules/{id}", h.deleteCategoryRule)
 					r.Post("/categories/{id}/subcategories", h.createSubcategory)
 					r.Put("/subcategories/{id}", h.updateSubcategory)
 					r.Delete("/subcategories/{id}", h.deleteSubcategory)

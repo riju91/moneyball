@@ -8,6 +8,7 @@ import DraftsPage from "./pages/DraftsPage";
 import ExpenseList from "./pages/ExpenseList";
 import ExpenseFormPage from "./pages/ExpenseFormPage";
 import CategoriesPage from "./pages/CategoriesPage";
+import CategoryRulesPage from "./pages/CategoryRulesPage";
 import ParticipantsPage from "./pages/ParticipantsPage";
 import PaymentMethodsPage from "./pages/PaymentMethodsPage";
 import { ToastProvider } from "./components/Toast";
@@ -60,6 +61,7 @@ export default function App() {
             <NavLink to={{ pathname: "/analytics", search: carried }}>Analytics</NavLink>
             <DraftsLink />
             <NavLink to="/categories">Categories</NavLink>
+            <NavLink to="/category-rules">Rules</NavLink>
             <NavLink to="/payment-methods">Payment methods</NavLink>
             <NavLink to="/participants">Participants</NavLink>
             {me.isAdmin && <NavLink to="/api-keys">API keys</NavLink>}
@@ -86,6 +88,7 @@ export default function App() {
           <Route path="/drafts/:id" element={<DraftReviewPage />} />
           <Route path="/api-keys" element={<ApiKeysPage />} />
           <Route path="/categories" element={<CategoriesPage />} />
+          <Route path="/category-rules" element={<CategoryRulesPage />} />
           <Route path="/payment-methods" element={<PaymentMethodsPage />} />
           <Route path="/participants" element={<ParticipantsPage />} />
           <Route path="*" element={<p className="empty">Page not found. <Link to="/">Back to expenses</Link></p>} />

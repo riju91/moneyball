@@ -1,5 +1,5 @@
 import { REQUEST_TIMEOUT_MS } from "./config";
-import type { Account, Analytics, ApiKey, Category, CategoryType, Draft, DraftPage, DraftPayload, NewApiKey, Summary, Expense, ExpensePage, ExpensePayload, ListFilters, Me, Participant, PaymentMethod, PaymentMethodPayload, PaymentMethodType, PersonInput, Recurring, RecurringPayload, SeriesLength, Subcategory } from "./types";
+import type { Account, Analytics, ApiKey, Category, CategoryRule, CategoryRulePayload, CategoryType, Draft, DraftPage, DraftPayload, NewApiKey, Summary, Expense, ExpensePage, ExpensePayload, ListFilters, Me, Participant, PaymentMethod, PaymentMethodPayload, PaymentMethodType, PersonInput, Recurring, RecurringPayload, SeriesLength, Subcategory } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public fields: Record<string, string> = {}, public code = "") {
@@ -126,6 +126,15 @@ export const api = {
   createApiKey: (name: string) => request<NewApiKey>("/api-keys", { method: "POST", body: JSON.stringify({ name }) }),
   revokeApiKey: (id: number) => request<void>(`/api-keys/${id}`, { method: "DELETE" }),
   deleteCategory: (id: number) => request<void>(`/categories/${id}`, { method: "DELETE" }),
+  categoryRules: () => request<CategoryRule[]>("/category-rules"),
+  createCategoryRule: (p: CategoryRulePayload) =>
+    request<CategoryRule>("/category-rules", { method: "POST", body: JSON.stringify(p) }),
+  updateCategoryRule: (id: number, p: CategoryRulePayload) =>
+    request<CategoryRule>(`/category-rules/${id}`, { method: "PUT", body: JSON.stringify(p) }),
+  deleteCategoryRule: (id: number) => request<void>(`/category-rules/${id}`, { method: "DELETE" }),
+  /** Every rule id, in the order they should be tried; answers with the list in that order. */
+  reorderCategoryRules: (ids: number[]) =>
+    request<CategoryRule[]>("/category-rules/reorder", { method: "POST", body: JSON.stringify({ ids }) }),
   createSubcategory: (categoryId: number, name: string) =>
     request<Subcategory>(`/categories/${categoryId}/subcategories`, { method: "POST", body: JSON.stringify({ name }) }),
   updateSubcategory: (id: number, name: string) =>

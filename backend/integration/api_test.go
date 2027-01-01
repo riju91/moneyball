@@ -98,6 +98,7 @@ func TestMain(m *testing.M) {
 		Drafts:         service.NewDraftService(repository.NewDraftRepo(pool), expenses, cats, methods, people),
 		APIKeys:        service.NewAPIKeyService(repository.NewAPIKeyRepo(pool)),
 		Categories:     service.NewCategoryService(cats),
+		CategoryRules:  service.NewCategoryRuleService(repository.NewCategoryRuleRepo(pool), cats),
 		Recurring:      service.NewRecurringService(repository.NewRecurringRepo(pool), cats, methods, people),
 		Participants:   service.NewParticipantService(people),
 		PaymentMethods: service.NewPaymentMethodService(methods, people),
@@ -135,7 +136,7 @@ var pmIDs = map[string]int64{"UPI": pmUPI, "CASH": pmCash}
 func reset(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `TRUNCATE sessions, draft_expenses, api_keys, expenses, recurring_expenses, subcategories,
+	if _, err := pool.Exec(ctx, `TRUNCATE sessions, draft_expenses, api_keys, category_rules, expenses, recurring_expenses, subcategories,
 		categories, payment_methods, participants, accounts RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
 	}

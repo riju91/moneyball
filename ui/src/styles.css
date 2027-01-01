@@ -370,3 +370,23 @@ figure.chart { margin: 0; }
   .app-header nav { flex-wrap: nowrap; justify-content: flex-start; }
   .header-inner { min-height: 0; }
 }
+
+/* ---- category rules ---- */
+.rules-intro { margin: 0 0 14px; max-width: 70ch; }
+.rule-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; padding: 16px; margin-bottom: 16px; align-items: end; }
+.rule-form .wide { grid-column: 1 / -1; }
+.rule-form .form-actions { display: flex; gap: 10px; }
+.rule-list { list-style: none; counter-reset: none; }
+.rule-row { align-items: center; }
+.rule-row > .rule-form { flex: 1; box-shadow: none; border: 1px solid #ece9fb; margin: 8px 0; }
+.rule-no { flex: 0 0 26px; height: 26px; border-radius: 50%; background: #eeedfb; color: var(--p1); font-weight: 800; font-size: 13px; display: grid; place-items: center; }
+.rule-actions { display: flex; gap: 2px; flex-wrap: wrap; justify-content: flex-end; }
+.link-btn:disabled { opacity: .35; cursor: default; background: none; }
+.any-chip { margin-left: 8px; background: #eef2ff; color: #4338ca; border-color: #c7d2fe; font-size: 12px; padding: 1px 8px; }
+@media (max-width: 760px) {
+  .rule-row { flex-wrap: wrap; }
+  .rule-row .name { flex: 1 1 calc(100% - 40px); }
+  .rule-actions { flex: 1 1 100%; justify-content: flex-start; }
+  .rule-actions .link-btn { flex: 1; text-align: center; background: #f4f3ff; }
+  .rule-actions .link-btn.del { background: #fef2f2; }
+}

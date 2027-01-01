@@ -18,9 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -28,8 +26,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -44,8 +40,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,10 +53,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.moneyball.sms.parser.Catalog
 import app.moneyball.sms.parser.CategoryRule
 import app.moneyball.sms.parser.Direction
-import app.moneyball.sms.parser.RulesText
 import app.moneyball.sms.parser.Senders
 import app.moneyball.sms.parser.ServerUrl
 import kotlinx.coroutines.Dispatchers
@@ -292,92 +284,29 @@ fun SetupScreen(onBack: () -> Unit, onChanged: () -> Unit) {
 
 // ---------------------------------------------------------------- rules
 
-/** One rule as it is being edited. The words stay as typed, so a comma can be typed. */
-private class RuleRow(val id: Long, keywords: String, category: String, subcategory: String, merchant: String, anywhere: Boolean) {
-    var keywords by mutableStateOf(keywords)
-    var category by mutableStateOf(category)
-    var subcategory by mutableStateOf(subcategory)
-    var merchant by mutableStateOf(merchant)
-    var anywhere by mutableStateOf(anywhere)
-}
-
-private var nextRuleId = 0L
-
-/** A saved rule, shown in the list's own spelling when the list has it; a rule the list lacks keeps its words and is flagged. */
-private fun rowFor(r: CategoryRule, dir: Direction, cat: Catalog): RuleRow {
-    val resolved = cat.resolveRule(dir, r.category, r.subcategory)
-    return RuleRow(nextRuleId++, r.keywords.joinToString(", "), resolved?.first ?: r.category, resolved?.second ?: if (resolved == null) r.subcategory.orEmpty() else "", r.merchant.orEmpty(), r.anywhere)
-}
-
+/** One rule, read only: the words, and where they file the payment. */
 @Composable
-private fun Picker(label: String, value: String, options: List<String>, flagged: Boolean = false, enabled: Boolean = true, emptyText: String = "Choose…", onPick: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Column {
-        Text(label, fontSize = 12.sp, color = if (flagged) Amber else Grey)
-        Box {
-            OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-                Text(value.ifBlank { emptyText }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (flagged) Amber else Color.Unspecified, modifier = Modifier.weight(1f))
-                Text("▾")
-            }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                options.forEach { o -> DropdownMenuItem(text = { Text(o.ifBlank { emptyText }) }, onClick = { onPick(o); open = false }) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RuleCard(row: RuleRow, index: Int, count: Int, dir: Direction, cat: Catalog, onMove: (Int) -> Unit, onDelete: () -> Unit) {
-    val chosen = cat.categoryFor(dir, row.category)
-    val flagged = row.category.isNotBlank() && chosen == null
-    // a rule is shown as one line and opened to edit; a new, empty rule starts open
-    var open by remember { mutableStateOf(row.category.isBlank() && row.keywords.isBlank()) }
+private fun RuleLine(r: CategoryRule) {
     Card(colors = cardColors, modifier = Modifier.fillMaxWidth()) {
-        if (!open) {
-            Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(row.keywords.ifBlank { "(no words yet)" }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text(
-                        if (flagged) "${row.category} — not in your list, guesses nothing"
-                        else listOf(row.category.ifBlank { "no category" }, row.subcategory).filter { it.isNotBlank() }.joinToString(" › "),
-                        color = if (flagged) Amber else Grey, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                TextButton(onClick = { open = true }) { Text("Edit") }
-            }
-        } else Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(row.keywords, { row.keywords = it }, label = { Text("When the payee contains (comma separated)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Picker("Category", row.category, cat.categoriesFor(dir).map { it.name }, flagged = flagged) { row.category = it; row.subcategory = "" }
-            Picker("Subcategory", row.subcategory, listOf("") + (chosen?.subs?.map { it.name } ?: emptyList()), enabled = chosen != null, emptyText = "Any / none") { row.subcategory = it }
-            if (flagged) Text("“${row.category}” is not in your list, so this rule guesses nothing until you pick a category.", color = Amber, fontSize = 13.sp)
-            OutlinedTextField(row.merchant, { row.merchant = it }, label = { Text("Name to show (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text("Also look in the rest of the message", Modifier.weight(1f).padding(end = 12.dp), fontSize = 14.sp)
-                Switch(row.anywhere, { row.anywhere = it })
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = { onMove(-1) }, enabled = index > 0) { Text("Move up") }
-                TextButton(onClick = { onMove(1) }, enabled = index < count - 1) { Text("Move down") }
-                TextButton(onClick = onDelete) { Text("Delete", color = Red) }
-                TextButton(onClick = { open = false }) { Text("Done") }
-            }
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(r.keywords.joinToString(", "), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text(
+                buildString {
+                    append("→ ").append(r.category)
+                    r.subcategory?.let { append(" › ").append(it) }
+                    r.merchant?.let { append(" · shown as “").append(it).append("”") }
+                    if (r.anywhere) append(" · also in the rest of the message")
+                },
+                color = Grey, fontSize = 13.sp,
+            )
         }
     }
 }
 
-private fun LazyListScope.ruleSection(title: String, note: String, rows: SnapshotStateList<RuleRow>, dir: Direction, cat: Catalog, addLabel: String) {
-    item(key = "h-$title") {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-            Text(note, color = Grey, fontSize = 13.sp)
-        }
-    }
-    itemsIndexed(rows, key = { _, r -> r.id }) { i, row ->
-        RuleCard(row, i, rows.size, dir, cat, onMove = { by -> val k = i + by; if (k in rows.indices) { val r = rows.removeAt(i); rows.add(k, r) } }, onDelete = { rows.removeAt(i) })
-    }
-    item(key = "a-$title") { OutlinedButton(onClick = { rows.add(RuleRow(nextRuleId++, "", "", "", "", false)) }) { Text(addLabel) } }
-}
-
+/**
+ * The rules are the account's own: they are added, changed and ordered on the Rules page of the website
+ * and come down with the category lists. This screen only shows what the app currently has.
+ */
 @Composable
 fun RulesScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
@@ -389,74 +318,40 @@ fun RulesScreen(onBack: () -> Unit) {
 
     Page("Category rules", onBack) {
         val cat = catalog
-        if (cat == null) {
-            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Rules are picked from your own Moneyball categories, so the app needs your lists first.", fontSize = 15.sp)
-                Text(if (prefs.configured) "Load them from the server, then come back here." else "Enter the server address and API key first (Server & key), then load your lists.", color = Grey, fontSize = 14.sp)
-                Button(enabled = prefs.configured && !loading, onClick = {
-                    loading = true; note = "Loading… a sleeping server can take a minute."
-                    scope.launch {
-                        val o = withContext(Dispatchers.IO) { CatalogSync.refresh(ctx) }
-                        catalog = prefs.catalog(); note = o.message; loading = false
-                    }
-                }) { Text("Load my categories") }
-                note?.let { Text(it, color = Purple, fontSize = 14.sp) }
-            }
-        } else {
-            RulesEditor(cat, prefs)
-        }
-    }
-}
-
-@Composable
-private fun RulesEditor(cat: Catalog, prefs: Prefs) {
-    val debit = remember { mutableStateListOf<RuleRow>().also { l -> RulesText.parse(prefs.debitRulesText).rules.forEach { l.add(rowFor(it, Direction.DEBIT, cat)) } } }
-    val credit = remember { mutableStateListOf<RuleRow>().also { l -> RulesText.parse(prefs.creditRulesText).rules.forEach { l.add(rowFor(it, Direction.CREDIT, cat)) } } }
-    var message by remember { mutableStateOf<String?>(null) }
-
-    fun convert(rows: List<RuleRow>, dir: Direction, name: String, problems: MutableList<String>): List<CategoryRule> = rows.mapIndexedNotNull { i, r ->
-        val words = r.keywords.split(",", "\n").map { it.trim() }.filter { it.isNotEmpty() }
-        val chosen = cat.categoryFor(dir, r.category)
-        when {
-            words.isEmpty() -> { problems += "$name, rule ${i + 1}: add at least one word."; null }
-            chosen == null -> { problems += "$name, rule ${i + 1}: pick a category from your list."; null }
-            else -> CategoryRule(
-                words, chosen.name, r.subcategory.ifBlank { null }?.takeIf { s -> chosen.subs.any { it.name == s } },
-                r.merchant.replace(">", " ").replace("\n", " ").trim().ifBlank { null }, r.anywhere,
-            )
-        }
-    }
-
-    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item(key = "intro") {
-            Text(
-                "Each rule says: when the payee contains these words, file it under this category and subcategory. " +
-                    "Categories and subcategories come from your Moneyball lists (${CatalogSync.summary(cat).trimEnd('.')}). " +
-                    "The first rule that matches wins, so put specific ones first. Whatever is not in your list is never guessed.",
-                color = Grey, fontSize = 13.sp,
-            )
-        }
-        ruleSection("Payments", "Used for money you spent or invested.", debit, Direction.DEBIT, cat, "Add a payment rule")
-        ruleSection("Money received", "Only used when switched on in Settings.", credit, Direction.CREDIT, cat, "Add a rule for money received")
-        item(key = "buttons") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        val problems = mutableListOf<String>()
-                        val d = convert(debit, Direction.DEBIT, "Payments", problems)
-                        val c = convert(credit, Direction.CREDIT, "Money received", problems)
-                        if (problems.isNotEmpty()) message = problems.joinToString("\n")
-                        else { prefs.debitRulesText = RulesText.format(d); prefs.creditRulesText = RulesText.format(c); message = "Saved ${d.size + c.size} rules." }
-                    }) { Text("Save") }
-                    OutlinedButton(onClick = {
-                        prefs.resetRules()
-                        debit.clear(); credit.clear()
-                        RulesText.parse(prefs.debitRulesText).rules.forEach { debit.add(rowFor(it, Direction.DEBIT, cat)) }
-                        RulesText.parse(prefs.creditRulesText).rules.forEach { credit.add(rowFor(it, Direction.CREDIT, cat)) }
-                        message = "Back to the starting rules. Any that point outside your list are flagged; Save is not needed to keep them, they simply guess nothing."
-                    }) { Text("Reset") }
+        val debit = cat?.rulesFor(Direction.DEBIT)
+        val credit = cat?.rulesFor(Direction.CREDIT)
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item(key = "intro") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "These rules come from your Moneyball account. Add, change and reorder them on the Rules page of the website; " +
+                            "the app downloads them together with your categories and payment methods. The first rule that matches wins.",
+                        color = Grey, fontSize = 13.sp,
+                    )
+                    Button(enabled = prefs.configured && !loading, onClick = {
+                        loading = true; note = "Loading… a sleeping server can take a minute."
+                        scope.launch {
+                            val o = withContext(Dispatchers.IO) { CatalogSync.refresh(ctx) }
+                            catalog = prefs.catalog(); note = o.message; loading = false
+                        }
+                    }) { Text("Refresh from server") }
+                    note?.let { Text(it, color = Purple, fontSize = 14.sp) }
+                    if (!prefs.configured) Text("Enter the server address and API key first (Server & key).", color = Amber, fontSize = 13.sp)
                 }
-                message?.let { Text(it, color = Purple, fontSize = 14.sp) }
+            }
+            when {
+                cat == null -> item(key = "none") { Text("Nothing has been downloaded yet. Using the app's built-in starting rules.", fontSize = 15.sp) }
+                debit == null || credit == null -> item(key = "old") {
+                    Text("This server does not send rules yet (it needs the latest Moneyball version), so the app uses its built-in starting rules.", color = Amber, fontSize = 14.sp)
+                }
+                else -> {
+                    item(key = "h-debit") { Text("Payments (${debit.size})", fontWeight = FontWeight.SemiBold, fontSize = 18.sp) }
+                    if (debit.isEmpty()) item(key = "e-debit") { Text("No rules. The app still matches the payee against your subcategory and category names.", color = Grey, fontSize = 13.sp) }
+                    items(debit.size, key = { "d$it" }) { RuleLine(debit[it]) }
+                    item(key = "h-credit") { Text("Money received (${credit.size})", fontWeight = FontWeight.SemiBold, fontSize = 18.sp) }
+                    if (credit.isEmpty()) item(key = "e-credit") { Text("No rules.", color = Grey, fontSize = 13.sp) }
+                    items(credit.size, key = { "c$it" }) { RuleLine(credit[it]) }
+                }
             }
         }
     }

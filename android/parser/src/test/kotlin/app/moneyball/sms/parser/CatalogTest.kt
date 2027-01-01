@@ -6,6 +6,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -334,4 +335,55 @@ class CatalogTest {
     }
 
     private fun fail_if_thrown(block: () -> Unit) = try { block() } catch (e: Throwable) { fail("threw $e") }
+
+    // ---- the account's rules, as the server lists them ----
+
+    private val withRules = """{"categories":[{"id":1,"name":"Food & Dining","type":"EXPENSE","subcategories":[{"id":10,"name":"Order-in"}]},
+        {"id":2,"name":"Salary","type":"INCOME","subcategories":[]}],"paymentMethods":[],
+        "categoryRules":[
+          {"keywords":["swiggy"," zomato ",""],"category":"Food & Dining","subcategory":"Order-in","merchant":"Food delivery","anywhere":false,"direction":"SPENT"},
+          {"keywords":["acme payroll"],"category":"Salary","subcategory":"","merchant":"","anywhere":true,"direction":"RECEIVED"},
+          {"keywords":[],"category":"Food & Dining","direction":"SPENT"},
+          {"keywords":["x"],"category":"","direction":"SPENT"},
+          7]}"""
+
+    @Test fun `rules come from the server's list in order, split by direction`() {
+        val c = assertNotNull(Catalog.fromJson(withRules))
+        val debit = assertNotNull(c.rulesFor(Direction.DEBIT))
+        val credit = assertNotNull(c.rulesFor(Direction.CREDIT))
+        assertEquals(1, debit.size) // the two rules with no words or no category, and the stray 7, are skipped
+        assertEquals(listOf("swiggy", "zomato"), debit[0].keywords)
+        assertEquals("Food & Dining", debit[0].category); assertEquals("Order-in", debit[0].subcategory)
+        assertEquals("Food delivery", debit[0].merchant); assertEquals(false, debit[0].anywhere)
+        assertEquals(listOf("acme payroll"), credit[0].keywords)
+        assertNull(credit[0].subcategory); assertNull(credit[0].merchant); assertTrue(credit[0].anywhere)
+    }
+
+    @Test fun `no rules key means an older server, an empty list means no rules`() {
+        assertNull(assertNotNull(Catalog.fromJson("""{"categories":[],"paymentMethods":[]}""")).rulesFor(Direction.DEBIT))
+        val none = assertNotNull(Catalog.fromJson("""{"categories":[],"paymentMethods":[],"categoryRules":[]}"""))
+        assertEquals(emptyList(), none.rulesFor(Direction.DEBIT))
+        assertNull(assertNotNull(Catalog.fromJson("""{"categories":[],"paymentMethods":[],"categoryRules":"oops"}""")).rulesFor(Direction.DEBIT))
+    }
+
+    @Test fun `the server's rules drive the parser and the guess stays inside the list`() {
+        val c = assertNotNull(Catalog.fromJson(withRules))
+        val parser = SmsParser(ParserSettings(includeCredits = true, debitRules = c.rulesFor(Direction.DEBIT)!!, creditRules = c.rulesFor(Direction.CREDIT)!!))
+        val r = parser.parse(RawSms("VM-HDFCBK", "Sent Rs.450.00 From HDFC Bank A/C *1234 To SWIGGY On 01/01/27 Ref 100000000001", at), 1)
+        val d = assertIs<ParseResult.Candidate>(r).draft
+        val refined = c.refine(d)
+        assertEquals("Food & Dining", refined.category); assertEquals("Order-in", refined.subcategory)
+        assertEquals("Food delivery", refined.description)
+        // a payee no server rule names is not guessed at all: the app's own starting rules are not consulted
+        val other = assertIs<ParseResult.Candidate>(parser.parse(RawSms("VM-HDFCBK", "Sent Rs.99.00 From HDFC Bank A/C *1234 To BIGBASKET On 01/01/27 Ref 100000000002", at), 1)).draft
+        assertNull(c.refine(other).category)
+    }
+
+    @Test fun `an account with no rules guesses nothing from rules`() {
+        val c = assertNotNull(Catalog.fromJson("""{"categories":[{"id":1,"name":"Daily Supplies","type":"EXPENSE","subcategories":[{"id":2,"name":"Groceries"}]}],"paymentMethods":[],"categoryRules":[]}"""))
+        val parser = SmsParser(ParserSettings(debitRules = c.rulesFor(Direction.DEBIT)!!))
+        val d = assertIs<ParseResult.Candidate>(parser.parse(RawSms("VM-HDFCBK", "Sent Rs.99.00 From HDFC Bank A/C *1234 To BIGBASKET On 01/01/27 Ref 100000000003", at), 1)).draft
+        assertNull(d.category) // the built-in starting rules would have said Daily supplies
+        assertNull(c.refine(d).category)
+    }
 }

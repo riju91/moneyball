@@ -6,8 +6,8 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import app.moneyball.sms.parser.Catalog
 import app.moneyball.sms.parser.DefaultRules
+import app.moneyball.sms.parser.Direction
 import app.moneyball.sms.parser.ParserSettings
-import app.moneyball.sms.parser.RulesText
 import app.moneyball.sms.parser.Senders
 
 /** Settings. Only the API key is secret: it lives in Keystore-backed encrypted storage. */
@@ -43,16 +43,6 @@ class Prefs private constructor(context: Context) {
     var blockedSenders: Set<String>
         get() = plain.getStringSet("blockedSenders", emptySet()) ?: emptySet()
         set(v) = plain.edit().putStringSet("blockedSenders", v).apply()
-
-    var debitRulesText: String
-        get() = plain.getString("debitRules", null) ?: RulesText.format(DefaultRules.debit)
-        set(v) = plain.edit().putString("debitRules", v).apply()
-
-    var creditRulesText: String
-        get() = plain.getString("creditRules", null) ?: RulesText.format(DefaultRules.credit)
-        set(v) = plain.edit().putString("creditRules", v).apply()
-
-    fun resetRules() = plain.edit().remove("debitRules").remove("creditRules").apply()
 
     /** Set when the server says the key is wrong or the address is wrong; nothing is sent until it is fixed. */
     var pausedReason: String?
@@ -103,13 +93,15 @@ class Prefs private constructor(context: Context) {
     }
 
     fun parserSettings(): ParserSettings {
-        // an empty list is a choice (no rules, so no guesses); the starting rules apply only while none were ever saved
-        val debit = RulesText.parse(debitRulesText).rules
-        val credit = RulesText.parse(creditRulesText).rules
+        // The rules are the account's own, edited on the website and downloaded with its lists. Only a server
+        // that sends no rules at all (an older one) or no list yet leaves the built-in starting rules in use;
+        // an account that has no rules has none here either.
+        val c = catalog()
         return ParserSettings(
             includeCredits = includeCredits, includeAtm = includeAtm,
             allowedSenders = allowedSenders, blockedSenders = blockedSenders,
-            debitRules = debit, creditRules = credit,
+            debitRules = c?.rulesFor(Direction.DEBIT) ?: DefaultRules.debit,
+            creditRules = c?.rulesFor(Direction.CREDIT) ?: DefaultRules.credit,
         )
     }
 

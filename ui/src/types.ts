@@ -68,6 +68,29 @@ export interface ExpensePayload {
 export interface Subcategory { id: number; categoryId: number; name: string }
 export interface Category { id: number; name: string; color: string; type: CategoryType; subcategories: Subcategory[] }
 
+/** A rule for the apps that send drafts: payee words -> category and subcategory. Tried in `position` order. */
+export interface CategoryRule {
+  id: number;
+  position: number;
+  keywords: string[];
+  categoryId: number;
+  categoryName: string;
+  categoryType: CategoryType;
+  subcategoryId: number | null;
+  subcategoryName: string;
+  merchant: string;
+  anywhere: boolean;
+  /** RECEIVED for an income category, SPENT otherwise. */
+  direction: "SPENT" | "RECEIVED";
+}
+export interface CategoryRulePayload {
+  keywords: string[];
+  categoryId: number;
+  subcategoryId: number | null;
+  merchant: string;
+  anywhere: boolean;
+}
+
 export interface ExpensePage {
   items: Expense[];
   page: number;

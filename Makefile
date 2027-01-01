@@ -1,4 +1,4 @@
-.PHONY: help dev dev-google run-idp run-backend run-ui psql seed-demo check-ports db-up db-down db-local test test-unit test-integration test-ui build docker docker-single android-test android-apk android-release android-emulator android-run android-stop
+.PHONY: help dev dev-google run-idp run-backend run-ui psql seed-demo seed-demo-rules check-ports db-up db-down db-local test test-unit test-integration test-ui build docker docker-single android-test android-apk android-release android-emulator android-run android-stop
 .DEFAULT_GOAL := help
 
 # Homebrew's Go, Node and (keg-only) PostgreSQL, so `make` works without editing your PATH
@@ -106,6 +106,8 @@ psql:             ## Open psql on the local dev database
 
 seed-demo:        ## Fill a demo account (ACCOUNT_ID=2) of the LOCAL db with a year of sample data for the charts (RESET=1 replaces it)
 	psql "$(LOCAL_DB)" -v ON_ERROR_STOP=1 -v account_id=$(or $(ACCOUNT_ID),2) -v reset=$(or $(RESET),0) -f scripts/seed-demo.sql
+seed-demo-rules:  ## Give a demo account (ACCOUNT_ID=2) of the LOCAL db its category rules; needs the demo categories (make seed-demo)
+	psql "$(LOCAL_DB)" -v ON_ERROR_STOP=1 -v account_id=$(or $(ACCOUNT_ID),2) -f scripts/seed-demo-rules.sql
 
 # ---- database ----
 db-up:            ## Postgres via docker-compose

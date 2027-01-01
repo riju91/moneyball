@@ -223,6 +223,65 @@ type CategoryRepository interface {
 	CategoryExists(ctx context.Context, id int64) (bool, error)
 }
 
+// MaxCategoryRules is the most rules one account may have; MaxRuleKeywords the most words in one rule.
+const (
+	MaxCategoryRules = 200
+	MaxRuleKeywords  = 20
+	MaxKeywordLength = 60
+)
+
+// CategoryRule says: when the payee contains one of Keywords (or, with Anywhere, the rest of the message
+// does), file the entry under Category and Subcategory. Rules are tried in Position order; the first
+// match wins. Whether it is for money spent or received follows from the category's type.
+type CategoryRule struct {
+	ID              int64
+	Position        int
+	Keywords        []string
+	CategoryID      int64
+	CategoryName    string
+	CategoryType    string
+	SubcategoryID   *int64
+	SubcategoryName string
+	Merchant        string // the name to show instead of the payee text; empty = keep the payee
+	Anywhere        bool
+}
+
+// Received reports whether the rule is for money received (an income category).
+func (r CategoryRule) Received() bool { return r.CategoryType == TypeIncome }
+
+// CategoryRuleInput is what a person edits.
+type CategoryRuleInput struct {
+	Keywords      []string
+	CategoryID    int64
+	SubcategoryID *int64
+	Merchant      string
+	Anywhere      bool
+}
+
+// CategoryRuleRepository persists rules in the account of the context.
+type CategoryRuleRepository interface {
+	// List returns the rules in the order they are tried.
+	List(ctx context.Context) ([]CategoryRule, error)
+	Get(ctx context.Context, id int64) (*CategoryRule, error)
+	// Create adds the rule after the last one.
+	Create(ctx context.Context, in CategoryRuleInput) (*CategoryRule, error)
+	Update(ctx context.Context, id int64, in CategoryRuleInput) (*CategoryRule, error)
+	Delete(ctx context.Context, id int64) error
+	Count(ctx context.Context) (int, error)
+	// Reorder gives the rules the order of ids, which must be every rule of the account exactly once.
+	Reorder(ctx context.Context, ids []int64) error
+}
+
+// CategoryRuleService holds the rules' business rules.
+type CategoryRuleService interface {
+	List(ctx context.Context) ([]CategoryRule, error)
+	Get(ctx context.Context, id int64) (*CategoryRule, error)
+	Create(ctx context.Context, in CategoryRuleInput) (*CategoryRule, error)
+	Update(ctx context.Context, id int64, in CategoryRuleInput) (*CategoryRule, error)
+	Delete(ctx context.Context, id int64) error
+	Reorder(ctx context.Context, ids []int64) error
+}
+
 // ExpenseService holds expense business rules.
 type ExpenseService interface {
 	Create(ctx context.Context, in ExpenseInput) (*Expense, error)

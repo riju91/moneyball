@@ -10,6 +10,18 @@ import (
 type referenceResponse struct {
 	Categories     []referenceCategory      `json:"categories"`
 	PaymentMethods []referencePaymentMethod `json:"paymentMethods"`
+	// CategoryRules are the account's rules in the order they are tried (first match wins). They name
+	// their category and subcategory, as everything else here does, so a sender needs no ids.
+	CategoryRules []referenceRule `json:"categoryRules"`
+}
+
+type referenceRule struct {
+	Keywords    []string `json:"keywords"`
+	Category    string   `json:"category"`
+	Subcategory string   `json:"subcategory"` // empty = none
+	Merchant    string   `json:"merchant"`    // empty = keep the payee as it was
+	Anywhere    bool     `json:"anywhere"`
+	Direction   string   `json:"direction"` // RECEIVED for an income category, SPENT otherwise
 }
 
 type referenceCategory struct {
@@ -46,9 +58,22 @@ func (h *Handler) getReferenceFromKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, h.Logger, err)
 		return
 	}
+	rules, err := h.CategoryRules.List(r.Context())
+	if err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
 	out := referenceResponse{
 		Categories:     make([]referenceCategory, 0, len(cats)),
 		PaymentMethods: make([]referencePaymentMethod, 0, len(ms)),
+		CategoryRules:  make([]referenceRule, 0, len(rules)),
+	}
+	for i := range rules {
+		ru := &rules[i]
+		out.CategoryRules = append(out.CategoryRules, referenceRule{
+			Keywords: ru.Keywords, Category: ru.CategoryName, Subcategory: ru.SubcategoryName,
+			Merchant: ru.Merchant, Anywhere: ru.Anywhere, Direction: direction(ru),
+		})
 	}
 	for _, c := range cats {
 		rc := referenceCategory{ID: c.ID, Name: c.Name, Type: c.Type, Subcategories: make([]referenceSubcategory, 0, len(c.Subcategories))}

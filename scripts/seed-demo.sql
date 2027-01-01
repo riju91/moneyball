@@ -5,6 +5,7 @@
 --   make seed-demo ACCOUNT_ID=3    # another account
 --   make seed-demo RESET=1         # first removes that account's expenses, series, payment methods and categories
 --
+-- It also gives the account its category rules (seed-demo-rules.sql).
 -- Participants are not touched: the account's first two participants are used as the payers.
 -- Dates are relative to today (the last 12 full months plus the current month), and amounts vary
 -- deterministically, so running it again gives the same shape.
@@ -207,3 +208,6 @@ FROM expenses e JOIN categories c ON c.id = e.category_id
 WHERE e.account_id = :account_id GROUP BY c.type ORDER BY c.type;
 SELECT min(expense_date) AS first_entry, max(expense_date) AS last_entry FROM expenses WHERE account_id = :account_id;
 COMMIT;
+
+-- the category rules that go with these categories
+\ir seed-demo-rules.sql
