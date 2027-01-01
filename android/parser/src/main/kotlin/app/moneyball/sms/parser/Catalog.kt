@@ -11,55 +11,73 @@ class CatalogMethod(val id: Long, val type: MethodType, val name: String, val ba
  * (`GET /api/v1/integrations/reference`). [refine] uses it to put a guess into the account's real
  * words, so the server matches it instead of keeping it as a hint.
  *
- * It only ever sends **names**, never ids: a name that has gone away since the list was fetched
- * becomes a harmless hint at review, while a stale id would be refused and leave a draft stuck.
- * A guess is only accepted when it is unambiguous; otherwise the draft keeps what it had.
+ * **A guess only ever names something in this list.** Whatever a rule or the text suggested that is
+ * not in the list, or fits more than one thing in it, is dropped: the reviewer picks, instead of
+ * being shown words the account does not have. It sends **names**, never ids: a name that has gone
+ * away since the list was fetched becomes a harmless hint at review, while a stale id would be
+ * refused and leave a draft stuck.
  */
 class Catalog(val categories: List<CatalogCategory>, val methods: List<CatalogMethod>) {
 
     val subcategoryCount: Int get() = categories.sumOf { it.subs.size }
 
-    /** Whether a category of this name exists, whatever its type (used to warn about rules that can never match). */
-    fun hasCategory(name: String): Boolean = categories.any { same(it.name, name) }
+    /** The categories a rule for this direction may use: a payment is an expense or an investment, money received is income. */
+    fun categoriesFor(direction: Direction): List<CatalogCategory> {
+        val types = if (direction == Direction.DEBIT) setOf("EXPENSE", "INVESTMENT") else setOf("INCOME")
+        return categories.filter { it.type in types }
+    }
 
+    /** The category of that name among those a rule for this direction may use, or null. */
+    fun categoryFor(direction: Direction, name: String): CatalogCategory? =
+        categoriesFor(direction).filter { same(it.name, name) }.singleOrNull()
+
+    /**
+     * What a rule's category and subcategory mean in this list, in the list's own spelling: the category by name,
+     * or else through its subcategory when that exists in exactly one place. Null when the rule points at nothing here.
+     * A subcategory the list does not have under that category comes back as null.
+     */
+    fun resolveRule(direction: Direction, category: String, subcategory: String?): Pair<String, String?>? =
+        matchNames(categoriesFor(direction), category, subcategory)?.let { it.category.name to it.sub?.name }
+
+    fun ruleInList(direction: Direction, category: String, subcategory: String?): Boolean =
+        resolveRule(direction, category, subcategory) != null
+
+    /**
+     * Keeps only what is in the list. A category, subcategory or payment method that was guessed but is not
+     * there (or fits several things there) is removed, including the kind and digits of a card.
+     */
     fun refine(d: DraftCandidate): DraftCandidate {
         val found = matchCategory(d)
         val method = matchMethod(d)
-        if (found == null && method == null) return d
-        var out = d
-        if (found != null) {
-            // a subcategory the rule named but the account does not have stays as it was: it becomes a hint at review
-            out = out.copy(category = found.category.name, subcategory = found.sub?.name ?: d.subcategory.takeIf { found.keepRuleSub })
-        }
-        if (method != null) out = out.copy(methodName = method.name, methodType = method.type, methodLast4 = method.last4.ifBlank { d.methodLast4 })
-        return out
+        return d.copy(
+            category = found?.category?.name, subcategory = found?.sub?.name,
+            methodName = method?.name, methodType = method?.type, methodLast4 = method?.last4?.ifBlank { null },
+        )
     }
 
     // ---------- categories ----------
 
-    /** A payment is an expense or an investment; money received is income. */
-    private fun allowed(d: DraftCandidate): List<CatalogCategory> {
-        val types = if (d.direction == Direction.DEBIT) setOf("EXPENSE", "INVESTMENT") else setOf("INCOME")
-        return categories.filter { it.type in types }
-    }
+    private class Found(val category: CatalogCategory, val sub: CatalogSub?)
 
-    private class Found(val category: CatalogCategory, val sub: CatalogSub?, val keepRuleSub: Boolean = false)
-
-    private fun matchCategory(d: DraftCandidate): Found? {
-        val cats = allowed(d)
-        // a) the rule's category, by name
-        d.category?.let { name ->
+    /** (a) the rule's category by name; (b) failing that, its subcategory when it exists in exactly one place. */
+    private fun matchNames(cats: List<CatalogCategory>, category: String?, subcategory: String?): Found? {
+        category?.let { name ->
             val found = cats.filter { same(it.name, name) }
             if (found.size == 1) {
                 val c = found[0]
-                return Found(c, d.subcategory?.let { s -> c.subs.firstOrNull { same(it.name, s) } }, keepRuleSub = true)
+                return Found(c, subcategory?.let { s -> c.subs.firstOrNull { same(it.name, s) } })
             }
         }
-        // b) the rule's category is not in this account, but its subcategory is, in exactly one place
-        d.subcategory?.let { s ->
+        subcategory?.let { s ->
             val found = cats.flatMap { c -> c.subs.filter { same(it.name, s) }.map { c to it } }
             if (found.size == 1) return Found(found[0].first, found[0].second)
         }
+        return null
+    }
+
+    private fun matchCategory(d: DraftCandidate): Found? {
+        val cats = categoriesFor(d.direction)
+        matchNames(cats, d.category, d.subcategory)?.let { return it }
         // c) nothing from the rules: does the payee's name say it? Only when the text named one.
         val who = d.counterparty?.let(::norm)?.takeIf { it.isNotEmpty() } ?: return null
         // when several names fit ("Live events" and "Events" in "Live Events Arena") the longest, most specific one wins,

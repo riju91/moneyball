@@ -103,8 +103,9 @@ class Prefs private constructor(context: Context) {
     }
 
     fun parserSettings(): ParserSettings {
-        val debit = RulesText.parse(debitRulesText).rules.ifEmpty { DefaultRules.debit }
-        val credit = RulesText.parse(creditRulesText).rules.ifEmpty { DefaultRules.credit }
+        // an empty list is a choice (no rules, so no guesses); the starting rules apply only while none were ever saved
+        val debit = RulesText.parse(debitRulesText).rules
+        val credit = RulesText.parse(creditRulesText).rules
         return ParserSettings(
             includeCredits = includeCredits, includeAtm = includeAtm,
             allowedSenders = allowedSenders, blockedSenders = blockedSenders,

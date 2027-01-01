@@ -71,16 +71,21 @@ class CatalogTest {
         assertEquals("Order-in", d.subcategory)
     }
 
-    @Test fun `an ambiguous subcategory is not guessed and the rule's words stay as a hint`() {
+    @Test fun `an ambiguous subcategory is not guessed and nothing outside the list is kept`() {
         val d = catalog.refine(draft("Presents", "Other", who = "Archies")) // "Other" exists under two categories
-        assertEquals("Presents", d.category)
-        assertEquals("Other", d.subcategory)
+        assertNull(d.category)
+        assertNull(d.subcategory)
     }
 
-    @Test fun `a rule subcategory the account lacks stays as a hint under the right category`() {
+    @Test fun `a category that is not in the list is dropped, not passed on as a hint`() {
+        val d = catalog.refine(draft("Pets", "Vet", who = "Happy Paws"))
+        assertNull(d.category); assertNull(d.subcategory)
+    }
+
+    @Test fun `a rule subcategory the account lacks is dropped but its category stays`() {
         val d = catalog.refine(draft("Daily Supplies", "Vegetables", who = "Local shop"))
         assertEquals("Daily Supplies", d.category)
-        assertEquals("Vegetables", d.subcategory)
+        assertNull(d.subcategory)
     }
 
     @Test fun `with no rule the payee's name can find a subcategory`() {
@@ -127,7 +132,7 @@ class CatalogTest {
     @Test fun `a payment never lands in an income category and money received never in an expense one`() {
         assertNull(catalog.refine(draft(who = "Bonus Round Ltd")).category?.takeIf { it == "Salary" })
         val credit = catalog.refine(draft("Daily Supplies", "Groceries", who = "ACME", dir = Direction.CREDIT))
-        assertEquals("Daily Supplies", credit.category, "an expense category is not in the allowed set for a credit, so the rule's name stays as it was")
+        assertNull(credit.category, "an expense category is not allowed for money received, and nothing outside the list is kept")
         val salary = catalog.refine(draft("Salary", "Bonus", who = "ACME", dir = Direction.CREDIT))
         assertEquals("Salary", salary.category); assertEquals("Bonus", salary.subcategory)
     }
@@ -137,9 +142,29 @@ class CatalogTest {
         assertEquals("Equity", d.category); assertEquals("Mutual Fund", d.subcategory)
     }
 
-    @Test fun `an empty catalog changes nothing`() {
-        val d = draft("Dining", "Order-in", who = "Swiggy", type = MethodType.UPI)
-        assertEquals(d, Catalog(emptyList(), emptyList()).refine(d))
+    @Test fun `an account with nothing in its lists gets no guesses at all`() {
+        val d = Catalog(emptyList(), emptyList()).refine(draft("Dining", "Order-in", who = "Swiggy", type = MethodType.UPI, last4 = "1234", bank = "HDFC Bank"))
+        assertNull(d.category); assertNull(d.subcategory); assertNull(d.methodName); assertNull(d.methodType); assertNull(d.methodLast4)
+        assertEquals("Swiggy", d.description) // only guesses are removed, never what the text said
+    }
+
+    @Test fun `rule helpers follow the list and the direction`() {
+        assertEquals(
+            setOf("Daily Supplies", "Food & Dining", "Subscriptions", "Transport", "Health", "Gifts", "Misc", "Equity"),
+            catalog.categoriesFor(Direction.DEBIT).map { it.name }.toSet(), // expenses and investments, not income
+        )
+        assertEquals(listOf("Salary"), catalog.categoriesFor(Direction.CREDIT).map { it.name })
+        assertEquals("Food & Dining", catalog.categoryFor(Direction.DEBIT, "food and dining")?.name)
+        assertNull(catalog.categoryFor(Direction.CREDIT, "Food & Dining"))
+        assertEquals("Daily Supplies" to "Groceries", catalog.resolveRule(Direction.DEBIT, "daily supplies", "groceries"))
+        assertEquals("Food & Dining" to "Order-in", catalog.resolveRule(Direction.DEBIT, "Dining", "Order-in")) // the list's own spelling
+        assertEquals("Daily Supplies" to null, catalog.resolveRule(Direction.DEBIT, "Daily Supplies", "Vegetables")) // an unknown subcategory is dropped
+        assertNull(catalog.resolveRule(Direction.DEBIT, "Pets", "Vet"))
+        assertTrue(catalog.ruleInList(Direction.DEBIT, "Daily supplies", "Groceries"))
+        assertTrue(catalog.ruleInList(Direction.DEBIT, "Dining", "Order-in")) // found through its subcategory
+        assertTrue(!catalog.ruleInList(Direction.DEBIT, "Pets", "Vet"))
+        assertTrue(!catalog.ruleInList(Direction.DEBIT, "Presents", "Other")) // ambiguous
+        assertTrue(!catalog.ruleInList(Direction.CREDIT, "Transport", null))
     }
 
     // ---------- payment methods ----------
@@ -152,10 +177,9 @@ class CatalogTest {
         assertEquals("SBI Debit Card ••5678", e.methodName)
     }
 
-    @Test fun `other digits are not forced onto the only card`() {
+    @Test fun `other digits are not forced onto the only card, and nothing outside the list is kept`() {
         val d = catalog.refine(draft(type = MethodType.CREDIT_CARD, last4 = "9999"))
-        assertNull(d.methodName)
-        assertEquals("9999", d.methodLast4)
+        assertNull(d.methodName); assertNull(d.methodType); assertNull(d.methodLast4)
     }
 
     @Test fun `a card whose kind the text did not say is found by its digits when they are unique`() {
@@ -165,10 +189,9 @@ class CatalogTest {
         assertEquals("5678", d.methodLast4)
     }
 
-    @Test fun `unknown digits on an unnamed card stay as they were`() {
+    @Test fun `unknown digits on an unnamed card are dropped`() {
         val d = catalog.refine(draft(last4 = "0000", name = "Card ••0000"))
-        assertEquals("Card ••0000", d.methodName)
-        assertNull(d.methodType)
+        assertNull(d.methodName); assertNull(d.methodType); assertNull(d.methodLast4)
     }
 
     @Test fun `the only UPI method is chosen and cash too`() {
@@ -281,7 +304,7 @@ class CatalogTest {
         assertEquals(2, c.methods.size) // OTHER cannot be guessed, so it is left out
         assertEquals("HDFC Bank Credit Card ••1234", c.methods[0].name)
         assertEquals("1234", c.methods[0].last4)
-        assertTrue(c.hasCategory("daily supplies") && c.hasCategory("Cafe and Bar") && !c.hasCategory("Pets"))
+        assertTrue(c.categoryFor(Direction.DEBIT, "daily supplies") != null && c.categoryFor(Direction.DEBIT, "Cafe and Bar") != null && c.categoryFor(Direction.DEBIT, "Pets") == null)
     }
 
     @Test fun `raw unicode in the list is read too`() {
