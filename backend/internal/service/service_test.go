@@ -11,14 +11,17 @@ import (
 )
 
 type fakeExpenseRepo struct {
-	totalsFilters   []domain.ExpenseFilter
-	totals          domain.Totals
-	created         *domain.ExpenseInput
-	lastList        domain.ExpenseFilter
-	analytics       domain.Analytics
-	analyticsFilter domain.ExpenseFilter
-	existing        *domain.Expense // returned by Get
-	err             error
+	totalsFilters    []domain.ExpenseFilter
+	totals           domain.Totals
+	created          *domain.ExpenseInput
+	lastList         domain.ExpenseFilter
+	analytics        domain.Analytics
+	analyticsFilter  domain.ExpenseFilter
+	spend            []domain.PeriodSpend
+	spendFilter      domain.ExpenseFilter
+	spendGranularity domain.Granularity
+	existing         *domain.Expense // returned by Get
+	err              error
 }
 
 func (f *fakeExpenseRepo) Create(_ context.Context, in domain.ExpenseInput) (*domain.Expense, error) {
@@ -38,6 +41,10 @@ func (f *fakeExpenseRepo) Update(_ context.Context, id int64, in domain.ExpenseI
 func (f *fakeExpenseRepo) Totals(_ context.Context, fl domain.ExpenseFilter) (domain.Totals, error) {
 	f.totalsFilters = append(f.totalsFilters, fl)
 	return f.totals, f.err
+}
+func (f *fakeExpenseRepo) SpendByPeriod(_ context.Context, fl domain.ExpenseFilter, g domain.Granularity) ([]domain.PeriodSpend, error) {
+	f.spendFilter, f.spendGranularity = fl, g
+	return f.spend, f.err
 }
 func (f *fakeExpenseRepo) Analytics(_ context.Context, fl domain.ExpenseFilter) (*domain.Analytics, error) {
 	f.analyticsFilter = fl

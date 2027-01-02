@@ -164,6 +164,30 @@ export function formatMonth(ym: string): string {
   return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-GB", { month: "short", year: "2-digit", timeZone: "UTC" });
 }
 
+/** The label under a bar: "5 Dec" for a day or the Monday of a week, "Dec 26" for a month. */
+export function formatPeriod(iso: string, g: "day" | "week" | "month"): string {
+  if (g === "month") return formatMonth(iso.slice(0, 7));
+  const [y, m, d] = iso.split("-").map(Number);
+  if (!y || !m || !d) return iso;
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+}
+
+/** The longer form used in tooltips: "05 Dec 2026", "Week of 28 Dec 2026", "Dec 26". */
+export function formatPeriodLong(iso: string, g: "day" | "week" | "month"): string {
+  if (g === "month") return formatMonth(iso.slice(0, 7));
+  return (g === "week" ? "Week of " : "") + formatDate(iso);
+}
+
+/** `hex` mixed with white: 0 keeps the colour, 1 is white. Used to tell subcategories of one category apart. */
+export function lighten(hex: string, amount: number): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const mix = (c: number) => Math.round(c + (255 - c) * amount);
+  const out = (mix((n >> 16) & 255) << 16) | (mix((n >> 8) & 255) << 8) | mix(n & 255);
+  return "#" + out.toString(16).padStart(6, "0");
+}
+
 /** A "nice" axis maximum and step for a chart whose largest value is `max`. */
 export function niceScale(max: number, ticks = 4): { top: number; step: number } {
   if (!(max > 0)) return { top: 1, step: 1 / ticks };

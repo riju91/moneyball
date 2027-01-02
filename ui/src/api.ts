@@ -1,5 +1,5 @@
 import { REQUEST_TIMEOUT_MS } from "./config";
-import type { Account, Analytics, ApiKey, Category, CategoryRule, CategoryRulePayload, CategoryType, Draft, DraftPage, DraftPayload, NewApiKey, Summary, Expense, ExpensePage, ExpensePayload, ListFilters, Me, Participant, PaymentMethod, PaymentMethodPayload, PaymentMethodType, PersonInput, Recurring, RecurringPayload, SeriesLength, Subcategory } from "./types";
+import type { Account, Analytics, Granularity, SpendSeries, ApiKey, Category, CategoryRule, CategoryRulePayload, CategoryType, Draft, DraftPage, DraftPayload, NewApiKey, Summary, Expense, ExpensePage, ExpensePayload, ListFilters, Me, Participant, PaymentMethod, PaymentMethodPayload, PaymentMethodType, PersonInput, Recurring, RecurringPayload, SeriesLength, Subcategory } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public fields: Record<string, string> = {}, public code = "") {
@@ -108,6 +108,12 @@ export const api = {
     const q = new URLSearchParams();
     (Object.entries(f) as [string, string | undefined][]).forEach(([k, v]) => v && k !== "page" && q.set(k, v));
     return request(`/analytics?${q.toString()}`);
+  },
+  /** Spend per category and subcategory over time, at day, week or month level, for the given list filters. */
+  spendSeries(f: ListFilters, granularity: Granularity): Promise<SpendSeries> {
+    const q = new URLSearchParams({ granularity });
+    (Object.entries(f) as [string, string | undefined][]).forEach(([k, v]) => v && k !== "page" && q.set(k, v));
+    return request(`/analytics/series?${q.toString()}`);
   },
   /** Drafts waiting for review, newest first. */
   drafts: (page = 1, pageSize = 20) => request<DraftPage>(`/drafts?page=${page}&pageSize=${pageSize}`),

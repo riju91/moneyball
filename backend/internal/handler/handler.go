@@ -116,6 +116,7 @@ func NewRouter(d Deps) http.Handler {
 					})
 					r.Get("/summary", h.summary)
 					r.Get("/analytics", h.analytics)
+					r.Get("/analytics/series", h.analyticsSeries)
 					r.Get("/payment-method-types", func(w http.ResponseWriter, _ *http.Request) {
 						writeJSON(w, 200, domain.PaymentMethodTypes)
 					})
@@ -522,6 +523,20 @@ func (h *Handler) getCategory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, c)
+}
+
+func (h *Handler) analyticsSeries(w http.ResponseWriter, r *http.Request) {
+	f, ve := parseFilter(r)
+	if ve.HasErrors() {
+		writeError(w, h.Logger, ve)
+		return
+	}
+	s, err := h.Expenses.SpendSeries(r.Context(), f, domain.Granularity(r.URL.Query().Get("granularity")))
+	if err != nil {
+		writeError(w, h.Logger, err)
+		return
+	}
+	writeJSON(w, 200, toSpendSeries(s))
 }
 
 func (h *Handler) analytics(w http.ResponseWriter, r *http.Request) {

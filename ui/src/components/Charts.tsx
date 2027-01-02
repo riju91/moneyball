@@ -1,5 +1,5 @@
-import { compactRupees, formatMonth, formatRupees, niceScale } from "../format";
-import type { BreakdownItem, MonthTotals } from "../types";
+import { compactRupees, formatMonth, formatPeriod, formatPeriodLong, formatRupees, niceScale } from "../format";
+import type { BreakdownItem, Granularity, MonthTotals } from "../types";
 
 /** Series colours: income green, expense pink/red, investment blue (matches the list). */
 export const SERIES = { income: "#16a34a", expense: "#ec4899", investment: "#2563eb" } as const;
@@ -120,5 +120,60 @@ export function BarList({ items, label, colorOf }: { items: BreakdownItem[]; lab
         </li>
       ))}
     </ul>
+  );
+}
+
+export interface Stack { key: string; name: string; color: string; values: number[] }
+
+/**
+ * Stacked bars over time: one bar per period, one coloured block per stack (for the category
+ * charts, one per subcategory). `values` of each stack line up with `periods`.
+ */
+export function StackedBarChart({ periods, stacks, granularity, label, testId = "chart-stacked" }: {
+  periods: string[]; stacks: Stack[]; granularity: Granularity; label: string; testId?: string;
+}) {
+  const W = 640, H = 220, L = 48, R = 10, T = 12, B = 30;
+  const totals = periods.map((_, i) => stacks.reduce((s, st) => s + (st.values[i] ?? 0), 0));
+  const { top, step } = niceScale(Math.max(0, ...totals));
+  const ticks: number[] = [];
+  for (let v = 0; v <= top + step / 1000; v += step) ticks.push(v);
+  const plotW = W - L - R, plotH = H - T - B;
+  const slot = plotW / Math.max(1, periods.length);
+  const barW = Math.max(2, Math.min(30, slot * 0.78));
+  const y = (v: number) => T + plotH - (v / top) * plotH;
+  const every = Math.ceil(periods.length / 8); // thin the labels when there are many periods
+  const summary = periods.map((p, i) => (totals[i] > 0 ? `${formatPeriodLong(p, granularity)}: ${formatRupees(totals[i])}` : "")).filter(Boolean).join("; ");
+
+  return (
+    <figure className="chart" data-testid={testId}>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${label}. ${summary || "No spend"}`} preserveAspectRatio="xMidYMid meet">
+        {ticks.map((v) => (
+          <g key={v}>
+            <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} className="grid-line" />
+            <text x={L - 6} y={y(v) + 4} textAnchor="end" className="axis-label">{compactRupees(v)}</text>
+          </g>
+        ))}
+        {periods.map((p, i) => {
+          const x = L + i * slot + (slot - barW) / 2;
+          let base = T + plotH;
+          return (
+            <g key={p}>
+              {stacks.map((st) => {
+                const v = st.values[i] ?? 0;
+                if (v <= 0) return null;
+                const h = (v / top) * plotH;
+                base -= h;
+                return (
+                  <rect key={st.key} x={x} y={base} width={barW} height={Math.max(h, 0.5)} fill={st.color}>
+                    <title>{`${formatPeriodLong(p, granularity)} · ${st.name}: ${formatRupees(v)}`}</title>
+                  </rect>
+                );
+              })}
+              {i % every === 0 && <text x={L + i * slot + slot / 2} y={H - 10} textAnchor="middle" className="axis-label">{formatPeriod(p, granularity)}</text>}
+            </g>
+          );
+        })}
+      </svg>
+    </figure>
   );
 }

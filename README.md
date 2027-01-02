@@ -171,7 +171,7 @@ Required expense fields: `date`, `amount` (rupees), `categoryId`, `subcategoryId
 
 **Export:** the *Export CSV* button on the Expenses page downloads every entry matching the current filters (`GET /api/v1/expenses/export`, spec section 24).
 
-The **Analytics** page (`/analytics`) shows the savings totals and charts for the same filters as the Expenses page; filters follow you between the two (spec section 22). Its data comes from `GET /api/v1/analytics`.
+The **Analytics** page (`/analytics`) shows the savings totals and charts for the same filters as the Expenses page; filters follow you between the two (spec section 22). Its data comes from `GET /api/v1/analytics`. Below the charts, **Spending over time** shows one chart per category, with its subcategories stacked inside, at daily, weekly or monthly level (a Daily / Weekly / Monthly switch, Daily by default); it comes from `GET /api/v1/analytics/series?granularity=day|week|month` with the same filters (spec section 31).
 
 The UI is responsive: on phones the expense list becomes cards, the filters collapse and the nav scrolls sideways (see spec §20).
 

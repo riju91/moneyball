@@ -351,3 +351,38 @@ func (r *ExpenseRepo) Analytics(ctx context.Context, f domain.ExpenseFilter) (*d
 	}
 	return a, rows.Err()
 }
+
+// SpendByPeriod sums the filtered entries per category, subcategory and period start. The
+// unit comes from a fixed list, never from the caller, and the period is the first day of the
+// day, ISO week (Monday) or month.
+func (r *ExpenseRepo) SpendByPeriod(ctx context.Context, f domain.ExpenseFilter, g domain.Granularity) ([]domain.PeriodSpend, error) {
+	acct, err := accountOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var unit string
+	switch g {
+	case domain.GranularityDay, domain.GranularityWeek, domain.GranularityMonth:
+		unit = string(g)
+	default:
+		return nil, fmt.Errorf("unsupported granularity %q", g)
+	}
+	w, args := buildWhere(acct, f)
+	rows, err := r.pool.Query(ctx, `SELECT c.id, c.name, c.color, s.id, s.name,
+		date_trunc('`+unit+`', e.expense_date::timestamp)::date, SUM(e.amount_paise)
+		FROM expenses e JOIN categories c ON c.id = e.category_id JOIN subcategories s ON s.id = e.subcategory_id`+w+`
+		GROUP BY c.id, c.name, c.color, s.id, s.name, 6 ORDER BY 6, c.id, s.id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.PeriodSpend{}
+	for rows.Next() {
+		var p domain.PeriodSpend
+		if err := rows.Scan(&p.CategoryID, &p.CategoryName, &p.CategoryColor, &p.SubcategoryID, &p.SubcategoryName, &p.Period, &p.Amount); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}

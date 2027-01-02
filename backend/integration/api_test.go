@@ -1480,6 +1480,202 @@ func TestAnalyticsLimitsMonthlyTrend(t *testing.T) {
 	}
 }
 
+// ---------- spend over time by category and subcategory ----------
+
+type seriesNode struct {
+	ID            int64        `json:"id"`
+	Name          string       `json:"name"`
+	Color         string       `json:"color"`
+	Total         float64      `json:"total"`
+	Series        []float64    `json:"series"`
+	Subcategories []seriesNode `json:"subcategories"`
+}
+type seriesBody struct {
+	BreakdownType string       `json:"breakdownType"`
+	Granularity   string       `json:"granularity"`
+	Periods       []string     `json:"periods"`
+	Truncated     bool         `json:"truncated"`
+	Categories    []seriesNode `json:"categories"`
+}
+
+func spendSeries(t *testing.T, q string) seriesBody {
+	t.Helper()
+	r := call(t, "GET", "/api/v1/analytics/series?"+q, nil)
+	if r.Status != 200 {
+		t.Fatalf("series %q: %d %s", q, r.Status, r.Raw)
+	}
+	var b seriesBody
+	if err := json.Unmarshal(r.Raw, &b); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func sameSeries(got, want []float64) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestSpendSeriesByDayWeekAndMonth(t *testing.T) {
+	x := seedTyped(t)
+	cab := id(call(t, "POST", fmt.Sprintf("/api/v1/categories/%d/subcategories", x.food), map[string]any{"name": "Cab"}).Body["id"])
+	travel := id(call(t, "POST", "/api/v1/categories", map[string]any{"name": "Travel", "color": "#0ea5e9"}).Body["id"])
+	flights := id(call(t, "POST", fmt.Sprintf("/api/v1/categories/%d/subcategories", travel), map[string]any{"name": "Flights"}).Body["id"])
+
+	// Sun 27 Dec 2026 is the end of one ISO week; Mon 28 Dec starts the next, which runs into January
+	addPaid(t, x.food, x.foodSub, "2026-12-27", 100, pmUPI, riju)
+	addPaid(t, x.food, x.foodSub, "2026-12-28", 200.50, pmUPI, riju)
+	addPaid(t, x.food, cab, "2026-12-28", 50, pmCash, maddy)
+	addPaid(t, x.food, x.foodSub, "2027-01-03", 25, 0, 0) // Sunday, same week as 28 Dec
+	addPaid(t, x.food, x.foodSub, "2027-01-04", 10, 0, 0) // next Monday
+	addPaid(t, travel, flights, "2026-12-30", 9000, pmUPI, riju)
+	addPaid(t, x.salary, x.salarySub, "2026-12-28", 70000, 0, riju) // income: not in an expense series
+
+	day := spendSeries(t, "granularity=day")
+	if day.BreakdownType != "EXPENSE" || day.Granularity != "day" || day.Truncated {
+		t.Errorf("header: %+v", day)
+	}
+	// the axis has every day from the first to the last with spend, gaps as zero
+	if len(day.Periods) != 9 || day.Periods[0] != "2026-12-27" || day.Periods[8] != "2027-01-04" {
+		t.Fatalf("day periods: %v", day.Periods)
+	}
+	if len(day.Categories) != 2 || day.Categories[0].Name != "Travel" || day.Categories[0].Total != 9000 || day.Categories[0].Color != "#0ea5e9" {
+		t.Fatalf("largest category first: %+v", day.Categories)
+	}
+	food := day.Categories[1]
+	// 27 Dec, 28 Dec (200.50 + 50), five quiet days, 3 Jan, 4 Jan
+	wantFood := []float64{100, 250.50, 0, 0, 0, 0, 0, 25, 10}
+	if food.Name != "Food" || food.Total != 385.50 || !sameSeries(food.Series, wantFood) {
+		t.Errorf("food: total %v series %v want %v", food.Total, food.Series, wantFood)
+	}
+	if tr := day.Categories[0]; !sameSeries(tr.Series, []float64{0, 0, 0, 9000, 0, 0, 0, 0, 0}) {
+		t.Errorf("travel day series: %v", tr.Series)
+	}
+	if len(food.Subcategories) != 2 || food.Subcategories[0].Name != "Food sub" || food.Subcategories[0].Total != 335.50 ||
+		food.Subcategories[1].Name != "Cab" || food.Subcategories[1].Total != 50 || food.Subcategories[1].Series[1] != 50 {
+		t.Errorf("subcategories: %+v", food.Subcategories)
+	}
+
+	// weeks start on Monday: 21 Dec holds the 27th, 28 Dec holds the 28th to 3 Jan, 4 Jan holds the 4th
+	week := spendSeries(t, "granularity=week")
+	if len(week.Periods) != 3 || week.Periods[0] != "2026-12-21" || week.Periods[1] != "2026-12-28" || week.Periods[2] != "2027-01-04" {
+		t.Fatalf("week periods: %v", week.Periods)
+	}
+	if w := week.Categories[1]; !sameSeries(w.Series, []float64{100, 275.50, 10}) {
+		t.Errorf("food week series: %v", w.Series)
+	}
+	if tr := week.Categories[0]; !sameSeries(tr.Series, []float64{0, 9000, 0}) {
+		t.Errorf("travel week series: %v", tr.Series)
+	}
+
+	month := spendSeries(t, "granularity=month")
+	if len(month.Periods) != 2 || month.Periods[0] != "2026-12-01" || month.Periods[1] != "2027-01-01" {
+		t.Fatalf("month periods: %v", month.Periods)
+	}
+	if m := month.Categories[1]; !sameSeries(m.Series, []float64{350.50, 35}) {
+		t.Errorf("food month series: %v", m.Series)
+	}
+
+	// default granularity is day
+	if d := spendSeries(t, ""); d.Granularity != "day" || len(d.Periods) != 9 {
+		t.Errorf("default: %+v", d)
+	}
+}
+
+func TestSpendSeriesFiltersTypeAndEmpty(t *testing.T) {
+	x := seedTyped(t)
+	addPaid(t, x.food, x.foodSub, "2026-12-05", 100, pmUPI, riju)
+	addPaid(t, x.food, x.foodSub, "2026-12-07", 200, pmCash, maddy)
+	addPaid(t, x.salary, x.salarySub, "2026-12-05", 5000, 0, riju)
+	addPaid(t, x.invest, x.investSub, "2026-12-06", 700, pmUPI, riju)
+
+	// the type filter picks what the charts describe
+	for typ, want := range map[string]string{"INCOME": "Salary", "INVESTMENT": "Stocks", "EXPENSE": "Food"} {
+		s := spendSeries(t, "granularity=month&categoryType="+typ)
+		if s.BreakdownType != typ || len(s.Categories) != 1 || s.Categories[0].Name != want {
+			t.Errorf("%s: %+v", typ, s)
+		}
+	}
+	// other filters narrow it
+	if s := spendSeries(t, fmt.Sprintf("granularity=day&paidById=%d", maddy)); len(s.Categories) != 1 || s.Categories[0].Total != 200 {
+		t.Errorf("payer filter: %+v", s.Categories)
+	}
+	if s := spendSeries(t, "granularity=day&paymentMethodId=none"); len(s.Categories) != 0 {
+		t.Errorf("no entries without a method: %+v", s.Categories)
+	}
+	// a date filter sets the axis, with empty days on it
+	s := spendSeries(t, "granularity=day&dateFrom=2026-12-04&dateTo=2026-12-08")
+	if len(s.Periods) != 5 || s.Periods[0] != "2026-12-04" || s.Periods[4] != "2026-12-08" || !sameSeries(s.Categories[0].Series, []float64{0, 100, 0, 200, 0}) {
+		t.Errorf("date axis: %v %+v", s.Periods, s.Categories)
+	}
+	// nothing found: empty lists, never null
+	r := call(t, "GET", "/api/v1/analytics/series?dateFrom=2000-01-01&dateTo=2000-01-31", nil)
+	for _, k := range []string{"periods", "categories"} {
+		if arr, ok := r.Body[k].([]any); !ok || len(arr) != 0 {
+			t.Errorf("%s should be an empty array: %s", k, r.Raw)
+		}
+	}
+	for _, q := range []string{"granularity=hourly", "categoryType=bogus", "dateFrom=nope", "dateFrom=2026-12-31&dateTo=2026-01-01"} {
+		if r := call(t, "GET", "/api/v1/analytics/series?"+q, nil); r.Status != 400 {
+			t.Errorf("%q should be 400, got %d", q, r.Status)
+		}
+	}
+}
+
+func TestSpendSeriesKeepsTheLatestPeriods(t *testing.T) {
+	x := seedTyped(t)
+	addPaid(t, x.food, x.foodSub, "2026-01-01", 999, 0, 0) // outside the last 92 days of a day series
+	addPaid(t, x.food, x.foodSub, "2026-04-10", 10, 0, 0)  // 99 days after 1 Jan: the 92-day window starts on 9 Jan
+	s := spendSeries(t, "granularity=day")
+	if len(s.Periods) != 92 || !s.Truncated || s.Periods[91] != "2026-04-10" || s.Periods[0] != "2026-01-09" {
+		t.Fatalf("latest 92 days: n=%d truncated=%v %s..%s", len(s.Periods), s.Truncated, s.Periods[0], s.Periods[len(s.Periods)-1])
+	}
+	if s.Categories[0].Total != 10 {
+		t.Errorf("only spend inside the shown days counts: %+v", s.Categories[0])
+	}
+	// the same data by month is not truncated
+	if m := spendSeries(t, "granularity=month"); m.Truncated || len(m.Periods) != 4 {
+		t.Errorf("month: %+v", m)
+	}
+}
+
+func TestSpendSeriesIsPerAccount(t *testing.T) {
+	x := seedTyped(t)
+	addPaid(t, x.food, x.foodSub, "2026-12-05", 100, pmUPI, riju)
+
+	// Sam works in account 2 with a category of his own
+	cat := callAs(t, tokSam, "POST", "/api/v1/categories", map[string]any{"name": "Pets"})
+	if cat.Status != 201 {
+		t.Fatalf("sam category: %d %s", cat.Status, cat.Raw)
+	}
+	cid := id(cat.Body["id"])
+	sub := callAs(t, tokSam, "POST", fmt.Sprintf("/api/v1/categories/%d/subcategories", cid), map[string]any{"name": "Vet"})
+	if r := callAs(t, tokSam, "POST", "/api/v1/expenses", map[string]any{"date": "2026-12-05", "amount": 555, "categoryId": cid, "subcategoryId": id(sub.Body["id"])}); r.Status != 201 {
+		t.Fatalf("sam expense: %d %s", r.Status, r.Raw)
+	}
+
+	mine := spendSeries(t, "granularity=day")
+	if len(mine.Categories) != 1 || mine.Categories[0].Name != "Food" || mine.Categories[0].Total != 100 {
+		t.Errorf("account 1 must see only its own spend: %+v", mine.Categories)
+	}
+	r := callAs(t, tokSam, "GET", "/api/v1/analytics/series?granularity=day", nil)
+	var his seriesBody
+	_ = json.Unmarshal(r.Raw, &his)
+	if r.Status != 200 || len(his.Categories) != 1 || his.Categories[0].Name != "Pets" || his.Categories[0].Total != 555 {
+		t.Errorf("account 2 must see only its own spend: %d %s", r.Status, r.Raw)
+	}
+	if r := callAs(t, "", "GET", "/api/v1/analytics/series", nil); r.Status != 401 {
+		t.Errorf("signed out must be 401, got %d", r.Status)
+	}
+}
+
 // ---------- CSV export ----------
 
 func exportCSV(t *testing.T, q string) (*http.Response, [][]string) {

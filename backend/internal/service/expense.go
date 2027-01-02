@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"moneyball/backend/internal/domain"
@@ -214,4 +215,131 @@ func (s *expenseService) Summary(ctx context.Context, f domain.ExpenseFilter, to
 		return nil, err
 	}
 	return &out, nil
+}
+
+// periodStart is the first day of the period containing d: the day, its ISO week's Monday, or
+// the first of its month.
+func periodStart(d time.Time, g domain.Granularity) time.Time {
+	d = time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
+	switch g {
+	case domain.GranularityWeek:
+		return d.AddDate(0, 0, -((int(d.Weekday()) + 6) % 7))
+	case domain.GranularityMonth:
+		return time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, time.UTC)
+	}
+	return d
+}
+
+func prevPeriod(d time.Time, g domain.Granularity) time.Time {
+	switch g {
+	case domain.GranularityWeek:
+		return d.AddDate(0, 0, -7)
+	case domain.GranularityMonth:
+		return d.AddDate(0, -1, 0)
+	}
+	return d.AddDate(0, 0, -1)
+}
+
+// SpendSeries returns spend per category and subcategory over a dense axis of periods. It
+// covers one category type (the filter's, else EXPENSE) and at most the latest
+// MaxSeriesPeriods periods of the range.
+func (s *expenseService) SpendSeries(ctx context.Context, f domain.ExpenseFilter, g domain.Granularity) (*domain.SpendSeries, error) {
+	f, ve := normalizeFilter(f)
+	switch g {
+	case "":
+		g = domain.GranularityDay
+	case domain.GranularityDay, domain.GranularityWeek, domain.GranularityMonth:
+	default:
+		ve.Add("granularity", "must be one of day, week, month")
+	}
+	if ve.HasErrors() {
+		return nil, ve
+	}
+	if f.CategoryType == "" {
+		f.CategoryType = domain.TypeExpense
+	}
+	rows, err := s.expenses.SpendByPeriod(ctx, f, g)
+	if err != nil {
+		return nil, err
+	}
+	out := &domain.SpendSeries{BreakdownType: f.CategoryType, Granularity: g, Periods: []time.Time{}, Categories: []domain.SeriesNode{}}
+
+	// the axis runs over the date filter when there is one, else over the periods with entries
+	var lo, hi time.Time
+	haveLo, haveHi := false, false
+	if f.DateFrom != nil {
+		lo, haveLo = periodStart(*f.DateFrom, g), true
+	}
+	if f.DateTo != nil {
+		hi, haveHi = periodStart(*f.DateTo, g), true
+	}
+	for _, r := range rows {
+		if !haveLo || r.Period.Before(lo) {
+			lo, haveLo = r.Period, true
+		}
+		if !haveHi || r.Period.After(hi) {
+			hi, haveHi = r.Period, true
+		}
+	}
+	if !haveLo || !haveHi || len(rows) == 0 {
+		return out, nil
+	}
+	// walk back from the end, so a very long range costs no more than the periods kept
+	max := domain.MaxSeriesPeriods[g]
+	p := hi
+	for ; !p.Before(lo) && len(out.Periods) < max; p = prevPeriod(p, g) {
+		out.Periods = append(out.Periods, p)
+	}
+	out.Truncated = !p.Before(lo)
+	for a, b := 0, len(out.Periods)-1; a < b; a, b = a+1, b-1 {
+		out.Periods[a], out.Periods[b] = out.Periods[b], out.Periods[a]
+	}
+	index := make(map[time.Time]int, len(out.Periods))
+	for i, p := range out.Periods {
+		index[p] = i
+	}
+
+	type key struct{ cat, sub int64 }
+	cats := map[int64]*domain.SeriesNode{}
+	subAt := map[key]int{} // position of a subcategory inside its category's list
+	var order []int64
+	for _, r := range rows {
+		i, ok := index[periodStart(r.Period, g)]
+		if !ok {
+			continue // before the latest periods
+		}
+		c := cats[r.CategoryID]
+		if c == nil {
+			c = &domain.SeriesNode{ID: r.CategoryID, Name: r.CategoryName, Color: r.CategoryColor, Series: make([]int64, len(out.Periods))}
+			cats[r.CategoryID] = c
+			order = append(order, r.CategoryID)
+		}
+		at, ok := subAt[key{r.CategoryID, r.SubcategoryID}]
+		if !ok {
+			at = len(c.Subcategories)
+			subAt[key{r.CategoryID, r.SubcategoryID}] = at
+			c.Subcategories = append(c.Subcategories, domain.SeriesNode{ID: r.SubcategoryID, Name: r.SubcategoryName, Series: make([]int64, len(out.Periods))})
+		}
+		c.Series[i] += r.Amount
+		c.Total += r.Amount
+		c.Subcategories[at].Series[i] += r.Amount
+		c.Subcategories[at].Total += r.Amount
+	}
+	for _, id := range order {
+		c := cats[id]
+		sort.SliceStable(c.Subcategories, func(a, b int) bool {
+			if c.Subcategories[a].Total != c.Subcategories[b].Total {
+				return c.Subcategories[a].Total > c.Subcategories[b].Total
+			}
+			return c.Subcategories[a].Name < c.Subcategories[b].Name
+		})
+		out.Categories = append(out.Categories, *c)
+	}
+	sort.SliceStable(out.Categories, func(a, b int) bool {
+		if out.Categories[a].Total != out.Categories[b].Total {
+			return out.Categories[a].Total > out.Categories[b].Total
+		}
+		return out.Categories[a].Name < out.Categories[b].Name
+	})
+	return out, nil
 }

@@ -330,3 +330,44 @@ func toPaymentMethodResponse(m *domain.PaymentMethod) paymentMethodResponse {
 	}
 	return out
 }
+
+type seriesNodeResponse struct {
+	ID            int64                `json:"id"`
+	Name          string               `json:"name"`
+	Color         string               `json:"color,omitempty"`
+	Total         Rupees               `json:"total"`
+	Series        []Rupees             `json:"series"`
+	Subcategories []seriesNodeResponse `json:"subcategories,omitempty"`
+}
+
+type spendSeriesResponse struct {
+	BreakdownType string               `json:"breakdownType"`
+	Granularity   string               `json:"granularity"`
+	Periods       []string             `json:"periods"` // each period's first day, YYYY-MM-DD
+	Truncated     bool                 `json:"truncated"`
+	Categories    []seriesNodeResponse `json:"categories"`
+}
+
+func toSeriesNode(n domain.SeriesNode) seriesNodeResponse {
+	series := make([]Rupees, len(n.Series))
+	for i, v := range n.Series {
+		series[i] = Rupees(v)
+	}
+	var subs []seriesNodeResponse
+	for _, s := range n.Subcategories {
+		subs = append(subs, toSeriesNode(s))
+	}
+	return seriesNodeResponse{n.ID, n.Name, n.Color, Rupees(n.Total), series, subs}
+}
+
+func toSpendSeries(s *domain.SpendSeries) spendSeriesResponse {
+	periods := make([]string, len(s.Periods))
+	for i, p := range s.Periods {
+		periods[i] = p.Format("2006-01-02")
+	}
+	cats := make([]seriesNodeResponse, 0, len(s.Categories))
+	for _, c := range s.Categories {
+		cats = append(cats, toSeriesNode(c))
+	}
+	return spendSeriesResponse{s.BreakdownType, string(s.Granularity), periods, s.Truncated, cats}
+}

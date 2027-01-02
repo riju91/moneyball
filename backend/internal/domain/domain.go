@@ -129,6 +129,8 @@ type ExpenseRepository interface {
 	Totals(ctx context.Context, f ExpenseFilter) (Totals, error)
 	// Analytics aggregates the filtered entries for charts.
 	Analytics(ctx context.Context, f ExpenseFilter) (*Analytics, error)
+	// SpendByPeriod sums the filtered entries per category, subcategory and period start.
+	SpendByPeriod(ctx context.Context, f ExpenseFilter, g Granularity) ([]PeriodSpend, error)
 }
 
 // Recurrence frequencies.
@@ -293,6 +295,8 @@ type ExpenseService interface {
 	Summary(ctx context.Context, f ExpenseFilter, today time.Time) (*Summary, error)
 	// Analytics returns chart data for the filtered entries (see Analytics).
 	Analytics(ctx context.Context, f ExpenseFilter) (*Analytics, error)
+	// SpendSeries returns per-category and per-subcategory spend over time (see SpendSeries).
+	SpendSeries(ctx context.Context, f ExpenseFilter, g Granularity) (*SpendSeries, error)
 }
 
 // CategoryService holds category business rules.
@@ -352,6 +356,50 @@ type Analytics struct {
 	ByPaymentMethod []BreakdownItem
 	ByPaidBy        []BreakdownItem
 	Monthly         []MonthTotals
+}
+
+// Granularity is the size of a period in the spend-over-time charts.
+type Granularity string
+
+const (
+	GranularityDay   Granularity = "day"
+	GranularityWeek  Granularity = "week"
+	GranularityMonth Granularity = "month"
+)
+
+// MaxSeriesPeriods caps how many periods a series returns, the most recent ones.
+var MaxSeriesPeriods = map[Granularity]int{GranularityDay: 92, GranularityWeek: 104, GranularityMonth: 36}
+
+// PeriodSpend is the spend of one subcategory in one period; Period is the period's first day.
+type PeriodSpend struct {
+	CategoryID      int64
+	CategoryName    string
+	CategoryColor   string
+	SubcategoryID   int64
+	SubcategoryName string
+	Period          time.Time
+	Amount          int64 // paise
+}
+
+// SeriesNode is one category or subcategory with its spend per period; Series lines up with
+// SpendSeries.Periods.
+type SeriesNode struct {
+	ID            int64
+	Name          string
+	Color         string // categories only
+	Total         int64  // paise
+	Series        []int64
+	Subcategories []SeriesNode
+}
+
+// SpendSeries is spend over time for one category type: a dense axis of periods (named by
+// their first day) and, per category and subcategory, the paise spent in each, largest first.
+type SpendSeries struct {
+	BreakdownType string
+	Granularity   Granularity
+	Periods       []time.Time
+	Truncated     bool // the range was longer than MaxSeriesPeriods, so only the latest are shown
+	Categories    []SeriesNode
 }
 
 // Summary groups the totals shown on the dashboard.

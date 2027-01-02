@@ -28,6 +28,7 @@ beforeEach(() => {
   vi.spyOn(api, "listExpenses").mockResolvedValue(page);
   vi.spyOn(api, "summary").mockResolvedValue(summary);
   vi.spyOn(api, "analytics").mockResolvedValue({ breakdownType: "EXPENSE", byCategory: [], byPaymentMethod: [], byPaidBy: [], monthly: [] });
+  vi.spyOn(api, "spendSeries").mockResolvedValue({ breakdownType: "EXPENSE", granularity: "day", periods: [], truncated: false, categories: [] });
 });
 afterEach(() => vi.restoreAllMocks());
 

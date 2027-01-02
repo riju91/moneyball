@@ -13,12 +13,15 @@ import (
 )
 
 type fakeExpenses struct {
-	summaryToday    time.Time
-	summaryFilter   domain.ExpenseFilter
-	analyticsFilter domain.ExpenseFilter
-	in              domain.ExpenseInput
-	filter          domain.ExpenseFilter
-	err             error
+	summaryToday      time.Time
+	summaryFilter     domain.ExpenseFilter
+	analyticsFilter   domain.ExpenseFilter
+	series            *domain.SpendSeries
+	seriesFilter      domain.ExpenseFilter
+	seriesGranularity domain.Granularity
+	in                domain.ExpenseInput
+	filter            domain.ExpenseFilter
+	err               error
 }
 
 func (f *fakeExpenses) Create(_ context.Context, in domain.ExpenseInput) (*domain.Expense, error) {
@@ -48,6 +51,13 @@ func (f *fakeExpenses) Summary(_ context.Context, fl domain.ExpenseFilter, today
 		Month:    domain.Totals{Income: 500000, Expense: 600000},
 		Filtered: domain.Totals{Expense: 12345},
 	}, nil
+}
+func (f *fakeExpenses) SpendSeries(_ context.Context, fl domain.ExpenseFilter, g domain.Granularity) (*domain.SpendSeries, error) {
+	f.seriesFilter, f.seriesGranularity = fl, g
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.series, nil
 }
 func (f *fakeExpenses) Analytics(_ context.Context, fl domain.ExpenseFilter) (*domain.Analytics, error) {
 	f.analyticsFilter = fl
@@ -348,5 +358,73 @@ func TestAnalyticsEndpoint(t *testing.T) {
 	fe.err = domain.ErrNotFound
 	if rec = do(t, r, "GET", "/api/v1/analytics", ""); rec.Code != 404 {
 		t.Errorf("service error should map: %d", rec.Code)
+	}
+}
+
+func TestAnalyticsSeriesEndpoint(t *testing.T) {
+	fe := &fakeExpenses{series: &domain.SpendSeries{
+		BreakdownType: domain.TypeExpense, Granularity: domain.GranularityWeek, Truncated: true,
+		Periods: []time.Time{time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC), time.Date(2027, 1, 4, 0, 0, 0, 0, time.UTC)},
+		Categories: []domain.SeriesNode{{ID: 3, Name: "Food", Color: "#f97316", Total: 123450, Series: []int64{100050, 23400},
+			Subcategories: []domain.SeriesNode{{ID: 9, Name: "Dining", Total: 123450, Series: []int64{100050, 23400}}}}},
+	}}
+	r := NewRouter(Deps{Auth: testAuth(), Expenses: fe, Categories: fakeCats{}})
+	rec := do(t, r, "GET", "/api/v1/analytics/series?granularity=week&categoryType=expense&categoryId=3&dateFrom=2026-12-01&paidById=1", "")
+	if rec.Code != 200 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	var got struct {
+		BreakdownType string
+		Granularity   string
+		Periods       []string
+		Truncated     bool
+		Categories    []struct {
+			ID            int64
+			Name          string
+			Color         string
+			Total         float64
+			Series        []float64
+			Subcategories []struct {
+				Name   string
+				Total  float64
+				Series []float64
+			}
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Granularity != "week" || !got.Truncated || len(got.Periods) != 2 || got.Periods[0] != "2026-12-28" || got.Periods[1] != "2027-01-04" {
+		t.Errorf("periods/granularity: %+v", got)
+	}
+	c := got.Categories[0]
+	if c.Name != "Food" || c.Color != "#f97316" || c.Total != 1234.50 || c.Series[0] != 1000.50 || c.Series[1] != 234 ||
+		len(c.Subcategories) != 1 || c.Subcategories[0].Name != "Dining" || c.Subcategories[0].Series[0] != 1000.50 {
+		t.Errorf("category in rupees: %+v", c)
+	}
+	if fe.seriesGranularity != domain.GranularityWeek || fe.seriesFilter.CategoryType != "EXPENSE" ||
+		fe.seriesFilter.CategoryID == nil || *fe.seriesFilter.CategoryID != 3 || fe.seriesFilter.PaidByID == nil || fe.seriesFilter.DateFrom == nil {
+		t.Errorf("filters and granularity must reach the service: %+v %q", fe.seriesFilter, fe.seriesGranularity)
+	}
+}
+
+func TestAnalyticsSeriesEmptyIsEmptyListsNotNull(t *testing.T) {
+	fe := &fakeExpenses{series: &domain.SpendSeries{BreakdownType: domain.TypeExpense, Granularity: domain.GranularityDay,
+		Periods: []time.Time{}, Categories: []domain.SeriesNode{}}}
+	r := NewRouter(Deps{Auth: testAuth(), Expenses: fe, Categories: fakeCats{}})
+	rec := do(t, r, "GET", "/api/v1/analytics/series", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"periods":[]`) || !strings.Contains(rec.Body.String(), `"categories":[]`) {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestAnalyticsSeriesErrors(t *testing.T) {
+	r := NewRouter(Deps{Auth: testAuth(), Expenses: &fakeExpenses{err: domain.ErrNotFound}, Categories: fakeCats{}})
+	if rec := do(t, r, "GET", "/api/v1/analytics/series?dateFrom=nope", ""); rec.Code != 400 {
+		t.Errorf("a bad filter must be a 400, got %d", rec.Code)
+	}
+	rec := do(t, r, "GET", "/api/v1/analytics/series?granularity=week", "")
+	if rec.Code == 200 {
+		t.Errorf("a service error must not be a 200")
 	}
 }

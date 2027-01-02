@@ -130,3 +130,22 @@ describe("chart helpers", () => {
     expect(niceScale(0).top).toBeGreaterThan(0); // empty data still draws an axis
   });
 });
+
+describe("period labels and shades", () => {
+  it("labels a day or week by its first day and a month by month and year", async () => {
+    const { formatPeriod, formatPeriodLong } = await import("./format");
+    expect(formatPeriod("2026-12-05", "day")).toBe("5 Dec");
+    expect(formatPeriod("2026-12-28", "week")).toBe("28 Dec");
+    expect(formatPeriod("2026-12-01", "month")).toBe("Dec 26");
+    expect(formatPeriodLong("2026-12-05", "day")).toBe("05 Dec 2026");
+    expect(formatPeriodLong("2026-12-28", "week")).toBe("Week of 28 Dec 2026");
+    expect(formatPeriodLong("2026-12-01", "month")).toBe("Dec 26");
+  });
+  it("lightens a colour towards white and leaves bad input alone", async () => {
+    const { lighten } = await import("./format");
+    expect(lighten("#000000", 0)).toBe("#000000");
+    expect(lighten("#000000", 1)).toBe("#ffffff");
+    expect(lighten("#ff0000", 0.5)).toBe("#ff8080");
+    expect(lighten("not a colour", 0.5)).toBe("not a colour");
+  });
+});

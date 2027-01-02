@@ -193,6 +193,18 @@ export interface Summary { ytd: Totals; month: Totals; filtered: Totals }
 
 export interface BreakdownItem { id: number | null; name: string; color?: string; amount: number; count: number }
 export interface MonthTotals { month: string; income: number; expense: number; investment: number }
+export type Granularity = "day" | "week" | "month";
+/** One category or subcategory: its total and its spend in each period (`series` lines up with `periods`). */
+export interface SeriesNode { id: number; name: string; color?: string; total: number; series: number[]; subcategories?: SeriesNode[] }
+/** Spend over time for one category type; a period is named by its first day (YYYY-MM-DD). */
+export interface SpendSeries {
+  breakdownType: CategoryType;
+  granularity: Granularity;
+  periods: string[];
+  /** the range was longer than the server shows, so only the latest periods are here */
+  truncated: boolean;
+  categories: SeriesNode[];
+}
 export interface Analytics {
   /** the category type the three breakdowns describe (the type filter, else EXPENSE) */
   breakdownType: CategoryType;

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { BarList, DonutChart, MonthlyChart } from "../components/Charts";
+import SpendOverTime from "../components/SpendOverTime";
 import TotalsPanel from "../components/TotalsPanel";
 import { DefaultMonthGate, FilterBar, useFilters } from "../filters";
 import { todayISO } from "../format";
-import type { Analytics, Summary } from "../types";
+import type { Analytics, Granularity, Summary } from "../types";
 
 const NOUN: Record<string, string> = { EXPENSE: "Spending", INCOME: "Income", INVESTMENT: "Investments" };
 
@@ -21,6 +22,14 @@ function AnalyticsView() {
   const [fetchError, setFetchError] = useState("");
   const [loading, setLoading] = useState(true);
   const query = params.toString();
+  // daily by default, since the default filter is the current month; kept in the URL like the filters
+  const g = params.get("granularity");
+  const granularity: Granularity = g === "week" || g === "month" ? g : "day";
+  const setGranularity = (next: Granularity) => {
+    const p = new URLSearchParams(params);
+    if (next === "day") p.delete("granularity"); else p.set("granularity", next);
+    filters.setParams(p);
+  };
 
   useEffect(() => {
     let live = true;
@@ -82,6 +91,8 @@ function AnalyticsView() {
           )}
         </div>
       )}
+
+      <SpendOverTime filters={f} granularity={granularity} onGranularity={setGranularity} />
     </>
   );
 }
